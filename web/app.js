@@ -145,7 +145,7 @@
     }
     if ((m = /^(start|stop|restart) asked from (.+)$/.exec(d))) return `${VERB_FR[m[1]]} demandé depuis ${m[2]}`;
     if ((m = /^(start|stop|restart) refused \((.*)\)$/.exec(d))) return `${VERB_FR[m[1]]} refusé : ${m[2]}`;
-    return { started: 'lancé', stopped: 'arrêté', 'not mounted': 'non monté', 'system started': 'la Pi a démarré' }[d] || d;
+    return { started: 'lancé', stopped: 'arrêté', recreated: 'recréé (mise à jour ou redémarrage)', 'not mounted': 'non monté', 'system started': 'la Pi a démarré' }[d] || d;
   }
   function subjectText(e) {
     if (e.kind === 'boot') return S.meta.host || 'Pi';

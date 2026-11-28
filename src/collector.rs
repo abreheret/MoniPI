@@ -389,13 +389,8 @@ impl<'a> Collector<'a> {
                 }
                 self.docker_failing = false;
                 if let Some(prev) = &self.containers {
-                    let before: HashSet<&str> = prev.iter().map(|c| c.name.as_str()).collect();
-                    let after: HashSet<&str> = list.iter().map(|c| c.name.as_str()).collect();
-                    for name in after.difference(&before) {
-                        events.push(Event::new(ts, "container", name, "started"));
-                    }
-                    for name in before.difference(&after) {
-                        events.push(Event::new(ts, "container", name, "stopped"));
+                    for e in container_events(prev, &list) {
+                        events.push(Event::new(ts, "container", &e.0, e.1));
                     }
                 }
                 self.containers = Some(list);
@@ -411,6 +406,26 @@ impl<'a> Collector<'a> {
             }
         }
     }
+}
+
+/// Containers that started, stopped, or were recreated (same name, new id: an update, a `compose up`) between
+/// two lists. A recreation faster than one sample shows no stop and no start, only the new id.
+fn container_events(before: &[docker::Container], after: &[docker::Container]) -> Vec<(String, &'static str)> {
+    let old: HashMap<&str, &str> = before.iter().map(|c| (c.name.as_str(), c.id.as_str())).collect();
+    let new: HashMap<&str, &str> = after.iter().map(|c| (c.name.as_str(), c.id.as_str())).collect();
+    let mut out = Vec::new();
+    for (name, id) in &new {
+        match old.get(name) {
+            None => out.push((name.to_string(), "started")),
+            Some(o) if o != id => out.push((name.to_string(), "recreated")),
+            Some(_) => {}
+        }
+    }
+    for name in old.keys().filter(|n| !new.contains_key(*n)) {
+        out.push((name.to_string(), "stopped"));
+    }
+    out.sort();
+    out
 }
 
 /// 0: the unit has no cgroup, 1: it has one without processes, 2: it has processes.
@@ -440,6 +455,17 @@ fn docker_scopes() -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn containers_started_stopped_recreated() {
+        let c = |name: &str, id: &str| docker::Container { id: id.into(), name: name.into(), own_netns: false };
+        let before = vec![c("plex", "a"), c("gluetun", "b"), c("qbittorrent", "c")];
+        let after = vec![c("plex", "a2"), c("gluetun", "b"), c("new", "d")];
+        assert_eq!(
+            container_events(&before, &after),
+            vec![("new".to_string(), "started"), ("plex".to_string(), "recreated"), ("qbittorrent".to_string(), "stopped")]
+        );
+    }
 
     #[test]
     fn rates() {
