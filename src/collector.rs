@@ -66,6 +66,8 @@ pub struct Collector<'a> {
     containers_at: Option<Instant>,
     undervolt: Option<PathBuf>,
     apps: apps::Apps,
+    /// Services seen with a container of their own network: their tunnel is reported down when it vanishes.
+    netns_services: HashSet<String>,
     docker_failing: bool,
     systemd_failing: bool,
 }
@@ -101,7 +103,8 @@ impl<'a> Collector<'a> {
             containers: None,
             containers_at: None,
             undervolt: sys::find_hwmon("rpi_volt").map(|p| p.join("in0_lcrit_alarm")),
-            apps: apps::Apps::default(),
+            apps: apps::Apps::new(),
+            netns_services: HashSet::new(),
             docker_failing: false,
             systemd_failing: false,
         }
@@ -119,7 +122,7 @@ impl<'a> Collector<'a> {
         self.network(&mut out, dt);
         self.disks(ts, &mut out, &mut events, dt);
         self.services(ts, &mut out, &mut events, dt);
-        self.apps.sample(self.cfg, &mut out);
+        self.apps.sample(self.cfg, ts, &mut out, &mut events);
         (out, events)
     }
 
@@ -289,13 +292,16 @@ impl<'a> Collector<'a> {
                 out.push((key("write"), write));
             }
 
-            if !own_net.is_empty() {
+            if !own_net.is_empty() || self.netns_services.contains(&svc.name) {
+                self.netns_services.insert(svc.name.clone());
                 let (mut rx, mut tx) = (0.0, 0.0);
+                let mut tunnel = false;
                 for c in own_net {
                     let dev = cgroup::first_pid(&cgroup::docker_scope(&c.id))
                         .and_then(|pid| std::fs::read_to_string(format!("/proc/{pid}/net/dev")).ok())
                         .map(|t| sys::parse_net_dev(&t));
                     let Some(dev) = dev else { continue };
+                    tunnel |= dev.keys().any(|k| k.starts_with("tun") || k.starts_with("wg"));
                     let (r, t) = sys::netns_traffic(&dev);
                     if let (Some(&(pr, pt)), Some(dt)) = (self.ctr_net.get(&c.id), dt) {
                         rx += rate(pr, r, dt).unwrap_or(0.0);
@@ -307,6 +313,10 @@ impl<'a> Collector<'a> {
                     out.push((key("rx"), rx));
                     out.push((key("tx"), tx));
                 }
+                // The VPN service ([apps] vpn): is its tunnel interface (tun*, wg*) there? 0 when it vanished.
+                if self.cfg.apps.vpn.as_ref().is_some_and(|v| svc.containers.contains(v)) {
+                    out.push((key("tunnel"), flag(tunnel)));
+                }
             }
 
             if let Some(st) = state {
@@ -315,6 +325,11 @@ impl<'a> Collector<'a> {
         }
         self.cg = cg_now;
         self.ctr_net = net_now;
+    }
+
+    /// Text facts for the page (the VPN's public address and location).
+    pub fn info(&self) -> Vec<(String, String)> {
+        self.apps.info()
     }
 
     /// Unit states, asked to systemd once a minute, or at once when a unit's processes appear or disappear.

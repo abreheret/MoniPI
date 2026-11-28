@@ -228,7 +228,7 @@ mod tests {
             let ts = t0 + i * 10;
             let s = vec![("sys.cpu".to_string(), (i / 6) as f64)];
             st.add(ts, &s).unwrap();
-            live.push(ts, &s, st.written_until(), &[]);
+            live.push(ts, &s, st.written_until(), &[], &[]);
         }
         st.rollup(t0 + 7200, 90).unwrap();
         let conn = Store::open_read_only(&path).unwrap();

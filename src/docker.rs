@@ -22,6 +22,10 @@ pub fn list(socket: &Path) -> Result<Vec<Container>> {
 }
 
 fn get(socket: &Path, path: &str) -> Result<String> {
+    Ok(String::from_utf8(get_bytes(socket, path)?)?)
+}
+
+fn get_bytes(socket: &Path, path: &str) -> Result<Vec<u8>> {
     let mut s = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     s.set_read_timeout(Some(Duration::from_secs(5)))?;
     s.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -29,13 +33,36 @@ fn get(socket: &Path, path: &str) -> Result<String> {
     s.write_all(format!("GET {path} HTTP/1.0\r\nHost: docker\r\n\r\n").as_bytes())?;
     let mut buf = Vec::new();
     s.read_to_end(&mut buf)?;
-    let text = String::from_utf8(buf)?;
-    let (head, body) = text.split_once("\r\n\r\n").ok_or("docker: malformed HTTP answer")?;
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("docker: malformed HTTP answer")?;
+    let head = String::from_utf8_lossy(&buf[..end]);
     let status = head.split_ascii_whitespace().nth(1).unwrap_or("");
     if status != "200" {
         return Err(format!("docker: HTTP {status} for {path}").into());
     }
-    Ok(body.to_string())
+    Ok(buf.split_off(end + 4))
+}
+
+/// A container's log (`/containers/<name>/logs?...`), as text.
+pub fn logs(socket: &Path, path: &str) -> Result<String> {
+    Ok(demux(&get_bytes(socket, path)?))
+}
+
+/// Without a TTY, Docker frames each chunk of log with 8 bytes: stream (1 or 2), three zeros, length (big
+/// endian). A TTY container sends plain text.
+pub fn demux(b: &[u8]) -> String {
+    if b.len() >= 8 && b[0] <= 2 && b[1..4] == [0, 0, 0] {
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i + 8 <= b.len() {
+            let n = u32::from_be_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+            let end = (i + 8 + n).min(b.len());
+            out.extend_from_slice(&b[i + 8..end]);
+            i = end;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    } else {
+        String::from_utf8_lossy(b).into_owned()
+    }
 }
 
 pub fn parse_list(body: &str) -> Result<Vec<Container>> {
@@ -84,5 +111,15 @@ mod tests {
         assert!(c[1].own_netns);
         assert!(!c[2].own_netns);
         assert!(parse_list("not json").is_err());
+    }
+
+    #[test]
+    fn log_frames() {
+        let mut b = vec![1u8, 0, 0, 0, 0, 0, 0, 6];
+        b.extend_from_slice(b"hello\n");
+        b.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 3]);
+        b.extend_from_slice(b"\xc3\xa9\n");
+        assert_eq!(demux(&b), "hello\né\n");
+        assert_eq!(demux(b"plain text\n"), "plain text\n");
     }
 }

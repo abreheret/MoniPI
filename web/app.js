@@ -68,10 +68,11 @@
     if (['mem', 'cache', 'swap', 'used', 'free'].includes(last)) return 'bytes';
     if (['rx', 'tx', 'read', 'write', 'dl', 'ul'].includes(last)) return 'rate';
     if (last === 'ms') return 'ms';
+    if (last === 'streams' || last === 'transcodes') return 'count';
     if (last === 'age') return 'hours';
     if (last === 'temp') return 'temp';
     if (last === 'freq') return 'mhz';
-    if (['up', 'mounted', 'undervolt'].includes(last)) return 'bool';
+    if (['up', 'mounted', 'undervolt', 'tunnel'].includes(last)) return 'bool';
     if (last.startsWith('cpu') || last === 'iowait' || last === 'busy') return 'pct';
     return 'num';
   }
@@ -86,6 +87,7 @@
       case 'bool': return v >= 0.5 ? 'oui' : 'non';
       case 'volume': return bytes(v);
       case 'ms': return nf(0).format(v) + ' ms';
+      case 'count': return nf(1).format(v);
       case 'hours': return v < 48 ? nf(1).format(v) + ' h' : nf(0).format(v / 24) + ' j';
       default: return nf(2).format(v);
     }
@@ -115,12 +117,13 @@
       swap: 'Swap', temp: 'Température', freq: 'Fréquence', undervolt: 'Sous-tension', rx: 'Reçu', tx: 'Envoyé',
       used: 'Utilisé', free: 'Libre', read: 'Lecture', write: 'Écriture', busy: 'Occupé', up: 'En marche', mounted: 'Monté',
       dl: 'Téléchargement', ul: 'Envoi', ms: 'Temps de réponse', age: 'Âge',
+      streams: 'Lectures', transcodes: 'Transcodages', tunnel: 'Tunnel VPN',
     };
     if (p[0] === 'sys' && /^cpu\d+$/.test(last)) return 'Cœur ' + (Number(last.slice(3)) + 1);
     return L[last] || key;
   }
   const STATE_FR = { active: 'en marche', inactive: 'arrêté', failed: 'en échec', activating: 'en démarrage', deactivating: "en cours d'arrêt", reloading: 'rechargement' };
-  const KIND_FR = { boot: 'Démarrage', service: 'Service', restart: 'Relance', container: 'Conteneur', disk: 'Disque', monipi: 'MoniPI', action: 'Action' };
+  const KIND_FR = { boot: 'Démarrage', service: 'Service', restart: 'Relance', container: 'Conteneur', disk: 'Disque', monipi: 'MoniPI', action: 'Action', vpn: 'VPN', plex: 'Plex' };
   const VERB_FR = { start: 'démarrage', stop: 'arrêt', restart: 'redémarrage' };
   function eventText(e) {
     const d = e.detail;
@@ -129,6 +132,17 @@
     if ((m = /^restarted by systemd \((\d+) in all\)$/.exec(d))) return `relancé par systemd (${m[1]} au total)`;
     if ((m = /^mounted \((.+)\)$/.exec(d))) return `monté (${m[1]})`;
     if ((m = /^started \(version (.+)\)$/.exec(d))) return `démarré (version ${m[1]})`;
+    if (e.kind === 'plex') {
+      const f = d.split(' · ');
+      const how = { transcode: 'transcodage', 'direct stream': 'flux direct', 'direct play': 'lecture directe' }[f[4]] || f[4];
+      if (f[0] === 'start') return `lecture : ${f[1]} (${f[2]}, ${f[3]}, ${how})`;
+      if (f[0] === 'stop') return `fin : ${f[1]} (${f[2]}, ${f[3]})`;
+    }
+    if (e.kind === 'vpn') {
+      if (d === 'connected') return 'tunnel connecté';
+      if (d === 'restarting (unhealthy)') return 'tunnel relancé (ne répondait plus)';
+      if ((m = /^public address (\S+) \((.*)\)$/.exec(d))) return `nouvelle adresse publique ${m[1]} (${m[2]})`;
+    }
     if ((m = /^(start|stop|restart) asked from (.+)$/.exec(d))) return `${VERB_FR[m[1]]} demandé depuis ${m[2]}`;
     if ((m = /^(start|stop|restart) refused \((.*)\)$/.exec(d))) return `${VERB_FR[m[1]]} refusé : ${m[2]}`;
     return { started: 'lancé', stopped: 'arrêté', 'not mounted': 'non monté', 'system started': 'la Pi a démarré' }[d] || d;
@@ -506,6 +520,8 @@
     for (const [k, val] of Object.entries(v)) {
       let m = /^probe\.(.+)\.up$/.exec(k);
       if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} ne répond pas`]);
+      m = /^svc\.(.+)\.tunnel$/.exec(k);
+      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} : tunnel coupé`]);
       m = /^file\.(.+)\.age$/.exec(k);
       if (m && val > 30) out.push(['warning', `${svcOf(m[1])?.label || m[1]} : dernière réussite il y a ${fmt('hours', val)}`]);
     }
@@ -581,6 +597,9 @@
         const extra = [];
         if (x[`probe.${c.s.name}.ms`] != null) extra.push(`répond en ${fmt('ms', x[`probe.${c.s.name}.ms`])}`);
         if (x[`app.${c.s.name}.dl`] != null) extra.push(`↓ ${fmt('rate', x[`app.${c.s.name}.dl`])} ↑ ${fmt('rate', x[`app.${c.s.name}.ul`])}`);
+        const n = x[`app.${c.s.name}.streams`];
+        if (n != null) extra.push(n ? `${nf(0).format(n)} lecture(s)${x[`app.${c.s.name}.transcodes`] ? `, dont ${nf(0).format(x[`app.${c.s.name}.transcodes`])} transcodée(s)` : ''}` : 'aucune lecture');
+        if (x[`svc.${c.s.name}.tunnel`] != null && S.now.info?.['vpn.place']) extra.push(`sortie : ${S.now.info['vpn.place'].split(',')[0]} (${S.now.info['vpn.ip']})`);
         if (x[`file.${c.s.name}.age`] != null) extra.push(`dernière réussite il y a ${fmt('hours', x[`file.${c.s.name}.age`])}`);
         c.extra.textContent = extra.join(' · ');
       }
@@ -727,7 +746,8 @@
     for (const s of S.meta.services) {
       if (S.now.values[`svc.${s.name}.rx`] == null) continue;
       main.append(h('h2', null, s.label), h('div', { class: 'grid wide' },
-        timeCard('Débit dans son réseau', [{ key: `svc.${s.name}.rx`, label: 'Reçu' }, { key: `svc.${s.name}.tx`, label: 'Envoyé' }], { sub: 'Pour un VPN : le trafic du tunnel' }),
+        timeCard('Débit dans son réseau', [{ key: `svc.${s.name}.rx`, label: 'Reçu' }, { key: `svc.${s.name}.tx`, label: 'Envoyé' }],
+          { sub: S.now.values[`svc.${s.name}.tunnel`] != null && S.now.info?.['vpn.ip'] ? `Trafic du tunnel ; sortie ${S.now.info['vpn.ip']} (${S.now.info['vpn.place']})` : 'Pour un VPN : le trafic du tunnel' }),
         volumeCard('Volume', `svc.${s.name}.rx`, `svc.${s.name}.tx`)));
     }
   }
@@ -783,10 +803,21 @@
       timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire de travail, sans le cache de fichiers' }),
       timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { sub: 'Lectures et écritures faites par le service lui-même' }),
     ];
+    // One chart per unit: never two scales on one axis.
     const extra = (prefix, title, sub) => {
       const ks = Object.keys(S.now.values).filter((x) => x.startsWith(prefix) && !x.endsWith('.up')).sort();
-      if (ks.length) cards.push(timeCard(title, ks.map((x) => ({ key: x, label: label(x) })), { sub }));
+      const units = [...new Set(ks.map(unitOf))];
+      for (const u of units) {
+        const group = ks.filter((x) => unitOf(x) === u);
+        cards.push(timeCard(units.length > 1 ? `${title} (${group.map((x) => label(x).toLowerCase()).join(', ')})` : title,
+          group.map((x) => ({ key: x, label: label(x) })), { sub, yMin: 0 }));
+      }
     };
+    if (S.now.values[k('tunnel')] != null) {
+      const ip = S.now.info?.['vpn.ip'];
+      cards.push(timeCard('Tunnel VPN', [{ key: k('tunnel'), label: 'Tunnel VPN' }], { step: true, yMax: 1, band: false, size: 'short', full: true,
+        sub: ip ? `Adresse publique ${ip} · ${S.now.info['vpn.place']}` : 'Interface du tunnel présente dans le réseau du conteneur' }));
+    }
     extra(`app.${s.name}.`, 'Ce que dit le programme', 'Lu dans son API locale');
     extra(`probe.${s.name}.`, 'Temps de réponse', 'Vérifié une fois par minute');
     extra(`file.${s.name}.`, 'Âge de la dernière réussite', 'Heures depuis la dernière écriture du fichier témoin');
@@ -862,7 +893,7 @@
     es.addEventListener('sample', (ev) => {
       let sample;
       try { sample = JSON.parse(ev.data); } catch (_) { return; }
-      S.now = { ts: sample.ts, values: sample.values };
+      S.now = { ts: sample.ts, values: sample.values, info: sample.info || {} };
       $('#updated').textContent = 'Mesure de ' + DT.time.format(new Date(sample.ts * 1000));
       for (const f of S.hooks) { try { f(sample); } catch (e) { console.error(e); } }
     });

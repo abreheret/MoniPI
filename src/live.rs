@@ -24,6 +24,8 @@ struct Inner {
     ring: HashMap<String, VecDeque<(u32, f32)>>,
     latest_ts: i64,
     latest: Vec<(String, f64)>,
+    /// Text facts (the VPN's public address...), latest values.
+    info: Vec<(String, String)>,
     /// One-minute points before this time are in the database; later samples exist only here.
     written_until: i64,
     first_ts: Option<i64>,
@@ -48,7 +50,7 @@ impl Live {
     }
 
     /// Called by the collector after each sample.
-    pub fn push(&self, ts: i64, samples: &[(String, f64)], written_until: i64, events: &[Event]) {
+    pub fn push(&self, ts: i64, samples: &[(String, f64)], written_until: i64, events: &[Event], info: &[(String, String)]) {
         {
             let mut g = self.lock();
             let cutoff = (ts - self.keep_secs).max(0) as u32;
@@ -65,10 +67,11 @@ impl Live {
             g.ring.retain(|_, q| !q.is_empty());
             g.latest_ts = ts;
             g.latest = samples.to_vec();
+            g.info = info.to_vec();
             g.written_until = written_until;
             g.first_ts.get_or_insert(ts);
         }
-        let msg = json!({ "ts": ts, "values": values_json(samples), "events": events_json(events) });
+        let msg = json!({ "ts": ts, "values": values_json(samples), "events": events_json(events), "info": info_json(info) });
         let _ = self.tx.send(Arc::from(msg.to_string()));
     }
 
@@ -78,7 +81,7 @@ impl Live {
 
     pub fn latest_json(&self) -> Value {
         let g = self.lock();
-        json!({ "ts": g.latest_ts, "values": values_json(&g.latest) })
+        json!({ "ts": g.latest_ts, "values": values_json(&g.latest), "info": info_json(&g.info) })
     }
 
     pub fn written_until(&self) -> i64 {
@@ -117,6 +120,10 @@ fn values_json(samples: &[(String, f64)]) -> Value {
     Value::Object(m)
 }
 
+fn info_json(info: &[(String, String)]) -> Value {
+    Value::Object(info.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect())
+}
+
 pub fn events_json(events: &[Event]) -> Value {
     Value::Array(
         events
@@ -134,10 +141,10 @@ mod tests {
     fn ring_keeps_hours_and_publishes() {
         let live = Live::new(1);
         for i in 0..400 {
-            live.push(1_800_000_000 + i * 10, &[("sys.cpu".into(), i as f64)], 1_800_000_000, &[]);
+            live.push(1_800_000_000 + i * 10, &[("sys.cpu".into(), i as f64)], 1_800_000_000, &[], &[]);
         }
         let mut rx = live.tx.subscribe();
-        live.push(1_800_004_000, &[("sys.cpu".into(), 400.0)], 1_800_000_000, &[]);
+        live.push(1_800_004_000, &[("sys.cpu".into(), 400.0)], 1_800_000_000, &[], &[]);
         let mut n = 0;
         live.rows(&["sys.cpu".into()], 0, i64::MAX, |_, _, _| n += 1);
         assert_eq!(n, 361); // one hour of 10 s samples, both ends included

@@ -179,7 +179,7 @@ fn collect(cfg: &Config, mut store: Store, live: &Live) -> Result<()> {
             .add_events(events.clone())
             .and(store.add(ts, &samples))
             .and_then(|_| store.rollup(ts, cfg.keep_minutes_days));
-        live.push(ts, &samples, store.written_until(), &events);
+        live.push(ts, &samples, store.written_until(), &events, &col.info());
         match r {
             Ok(()) if failing => {
                 eprintln!("database writable again");

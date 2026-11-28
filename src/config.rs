@@ -53,6 +53,10 @@ pub struct Config {
 pub struct Apps {
     /// qBittorrent WebUI ("127.0.0.1:8080"), reachable without login from the Pi.
     pub qbittorrent: Option<String>,
+    /// Plex ("127.0.0.1:32400"): sessions and transcodes. Needs MONIPI_PLEX_TOKEN in the environment.
+    pub plex: Option<String>,
+    /// Name of the VPN container (gluetun): connections, restarts and public address, from its log.
+    pub vpn: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

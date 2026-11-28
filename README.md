@@ -62,7 +62,7 @@ Every 10 seconds:
 | Network | bytes/s received and sent, per interface |
 | Disks | mounted or not, used and free space, read and write bytes/s, busy time |
 | Services | up or not, CPU (% of one core), memory (working set), block I/O, and network traffic for containers with their own network (a VPN container: the tunnel's traffic) |
-| Applications | qBittorrent download and upload speeds (its API), HTTP checks once a minute (answers or not, response time), age of a file (a backup's marker) |
+| Applications | Plex sessions and transcodes, and what each one plays (its API); qBittorrent download and upload speeds; the VPN tunnel, its public address and location, its reconnections (the VPN container's log); HTTP checks once a minute (answers or not, response time); age of a file (a backup's marker) |
 | Events | boots, services starting, stopping or restarted by systemd, containers started or stopped, disks mounted or gone |
 
 A service is a systemd unit plus, optionally, the Docker containers it starts: a `docker compose` unit is only a

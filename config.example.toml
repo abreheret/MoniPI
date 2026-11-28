@@ -123,6 +123,11 @@ unit = "monipi.service"
 [apps]
 # qBittorrent WebUI: download and upload speeds. No login from the Pi (AuthSubnetWhitelist in qBittorrent).
 qbittorrent = "127.0.0.1:8080"
+# Plex: sessions, transcodes, throughput to the players. Its token comes from MONIPI_PLEX_TOKEN, in
+# /etc/monipi/secrets.env (root only).
+plex = "127.0.0.1:32400"
+# VPN container: connections, restarts and public address, read from its log (Docker API).
+vpn = "gluetun"
 
 # HTTP checks once a minute: answers or not, response time. Same name as a service: shown on its page.
 [[probe]]
