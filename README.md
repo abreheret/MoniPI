@@ -11,64 +11,57 @@ work. Application metrics such as Plex sessions or torrent speeds (phase 4) come
 
 ## The web page
 
-![Overview: tiles, alerts, disks, services, events](docs/screenshots/overview.png)
+`http://<pi>:8090/`, open to the local network. Reading needs no login; starting or stopping a service does (see
+below). It answers the questions in the order one asks them:
+
+1. **Is everything fine?** A banner at the top: "Tout va bien", or each problem (a service down, a disk gone, a
+   dead tunnel, heat, under-voltage, an old backup) with a link to the page that explains it.
+2. **What happens now?** Plex sessions (what, who, on which player, transcoded or not), torrent speeds, the VPN's
+   exit, the last backup, the fan.
+3. **Who uses what?** CPU and memory split by service, as a bar and as figures.
+4. **What happened?** Charts over any period, and the events.
+
+![Overview: banner, tiles, what happens now, who uses what, services by group, disks, events](docs/screenshots/overview.png)
 
 <table>
 <tr>
-<td><img src="docs/screenshots/system.png" alt="System page: CPU stacked per service, CPU with its min-max band, per core, load, I/O wait"></td>
-<td><img src="docs/screenshots/services.png" alt="Services page: average CPU and memory per service, table with time up and a CPU sparkline"></td>
+<td><img src="docs/screenshots/system.png" alt="System page: CPU stacked per service, then the total, per core, load"></td>
+<td><img src="docs/screenshots/service-qbittorrent.png" alt="One service: up or not, CPU, memory, disk, what the program says, with its events as markers"></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/service-qbittorrent.png" alt="One service: up or not, CPU, memory, disk I/O, events"></td>
 <td><img src="docs/screenshots/disks.png" alt="Disks page: reads and writes stacked per service, then each disk"></td>
+<td><img src="docs/screenshots/services.png" alt="Services page: average CPU and memory per service, table grouped by theme"></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/network.png" alt="Network page: throughput and volume per interface and for the VPN tunnel"></td>
+<td><img src="docs/screenshots/network.png" alt="Network page: throughput and volume of the network card, the torrents and the VPN tunnel"></td>
+<td><img src="docs/screenshots/events.png" alt="Events page: grouped by day, with a search and a type filter"></td>
+</tr>
+<tr>
 <td><img src="docs/screenshots/overview-light.png" alt="Overview in the light theme"></td>
+<td align="center"><img src="docs/screenshots/mobile.png" width="260" alt="Overview on a phone"></td>
 </tr>
 </table>
 
-*Screenshots taken after four hours of history, period "Tout" (all of it). The System page opens with the CPU
-stacked per service, the Disks page with the reads and writes per service. The light theme follows the system,
-or `?theme=light` in the address.*
+*Screenshots taken after five hours of history, period "Tout" (all of it).*
 
+How it reads:
 
-`http://<pi>:8090/`, open to the local network, read only, no login. Pages:
+- **One color per service, everywhere.** Blue is the Pi itself (its CPU, memory, temperature...). The first 7
+  services of the configuration have a hue each, the same on the cards, in the charts and in the shares; the
+  others, and what belongs to no service, are gray (the tooltip details them).
+- **Charts that work together.** Hovering one chart draws the same instant on all the others of the page. Dragging
+  across a chart zooms the whole page on that span (Escape or the ✕ goes back). Restarts, recreated containers,
+  boots and actions show as thin vertical lines; their text appears under the pointer.
+- **The period** (1 h to all the history) applies to every chart of the page; `?range=<seconds>` in the address
+  sets it. Up to 6 hours, charts show the 10 s samples and follow each new one; longer periods read the
+  one-minute, hourly or daily points.
+- Every chart has a **"Tableau"** switch that shows its values as a table. Services are **grouped** by theme
+  (`group` in the configuration). Events are grouped by day, with a search. The **theme** follows the system or
+  is chosen in the header (auto, light, dark; `?theme=` in the address). It works on a phone.
 
-- **Overview**: CPU, memory, temperature, network and uptime tiles, alerts (a service down, a disk gone,
-  under-voltage, heat, a nearly full disk), disks, one card per service, last events. Updated live.
-- **System**: CPU (total with its min-max band, per core), load, I/O wait, memory, swap, temperature,
-  frequency, under-voltage, and a year of daily CPU and temperature as calendars.
-- **Disks**: space (with a projection of when the disk is full), reads and writes, busy time, mounted or not.
-- **Network**: throughput per interface and per container network (the VPN tunnel), volume per hour, day or
-  week.
-- **Services**: average and peak CPU and memory per service on the period, time up, a page per service.
-- **Events**: every event of the period, filtered by type.
-
-The period (1 h to all the history) applies to every chart; `?range=<seconds>` in the address sets it. Up to 6 hours, charts show the 10 s samples and
-follow each new one; longer periods read the one-minute, hourly or daily points. Every chart has a table of
-its values. Light and dark themes follow the system. Charts use [Apache ECharts](https://echarts.apache.org),
-bundled in the binary (`web/vendor`).
-
-The JSON API behind it: `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (or `&step=`),
+Charts use [Apache ECharts](https://echarts.apache.org), bundled in the binary (`web/vendor`). The JSON API behind
+the page: `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (or `&step=`),
 `/api/events?from=&to=&subjects=&limit=`, and `/api/live` (server-sent events, one per sample).
-
-## What it measures
-
-Every 10 seconds:
-
-| Group | Values |
-|---|---|
-| System | CPU (total and per core), I/O wait, load, memory, cache, swap, temperature, CPU frequency, under-voltage |
-| Network | bytes/s received and sent, per interface |
-| Disks | mounted or not, used and free space, read and write bytes/s, busy time |
-| Services | up or not, CPU (% of one core), memory (held: anonymous + kernel, without the file cache), block I/O, and network traffic for containers with their own network (a VPN container: the tunnel's traffic) |
-| Applications | Plex sessions and transcodes, and what each one plays (its API); qBittorrent download and upload speeds; the VPN tunnel, its public address and location, its reconnections (the VPN container's log); HTTP checks once a minute (answers or not, response time); age of a file (a backup's marker) |
-| Events | boots, services starting, stopping or restarted by systemd, containers started or stopped, disks mounted or gone |
-
-A service is a systemd unit plus, optionally, the Docker containers it starts: a `docker compose` unit is only a
-launcher, its programs live in the containers' cgroups. The exact metric keys and units are listed at the top of
-[`src/collector.rs`](src/collector.rs).
 
 ## Starting and stopping services
 

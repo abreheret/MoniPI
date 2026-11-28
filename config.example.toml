@@ -40,12 +40,14 @@ mount = "/mnt/music"
 # and its processes), and the Docker containers it runs. A docker compose unit is only a launcher: the
 # programs live in the containers.
 # The first 7 services get their own color in the per-service charts (the others are grouped in gray).
+# group: the heading the page shows them under.
 # on_demand = true: the service runs now and then (timer, path unit), so "stopped" is not an alert.
 # control = true: it can be started, stopped and restarted from the page, after login. The polkit rule
 # (/etc/polkit-1/rules.d/50-monipi.rules) must allow its unit too.
 [[service]]
 name = "plex"
 label = "Plex"
+group = "Vidéo"
 unit = "plex.service"
 containers = ["plex"]
 control = true
@@ -53,6 +55,7 @@ control = true
 [[service]]
 name = "qbittorrent"
 label = "qBittorrent"
+group = "Vidéo"
 unit = "qbittorrent.service"
 containers = ["qbittorrent"]
 control = true
@@ -61,18 +64,21 @@ control = true
 [[service]]
 name = "vpn"
 label = "VPN (gluetun)"
+group = "Vidéo"
 unit = "qbittorrent.service"
 containers = ["gluetun"]
 
 [[service]]
 name = "jukepi"
 label = "JukePI"
+group = "Musique et photos"
 unit = "music-server.service"
 control = true
 
 [[service]]
 name = "photopi"
 label = "PhotoPI"
+group = "Musique et photos"
 unit = "photopi.service"
 control = true
 
@@ -81,16 +87,19 @@ control = true
 [[service]]
 name = "ntfs-3g"
 label = "Pilote NTFS du SSD"
+group = "Musique et photos"
 unit = "mnt-music.mount"
 
 [[service]]
 name = "docker"
 label = "Docker"
+group = "Système"
 unit = "docker.service"
 
 [[service]]
 name = "watch-downloads"
 label = "Tri des vidéos"
+group = "Vidéo"
 unit = "watch-downloads.service"
 control = true
 
@@ -98,6 +107,7 @@ control = true
 [[service]]
 name = "import-albums"
 label = "Import des albums"
+group = "Musique et photos"
 unit = "jukepi-torrent-albums.service"
 on_demand = true
 control = true
@@ -106,6 +116,7 @@ control = true
 [[service]]
 name = "backup"
 label = "Sauvegarde nocturne"
+group = "Système"
 unit = "pi-backup.service"
 on_demand = true
 control = true
@@ -113,11 +124,13 @@ control = true
 [[service]]
 name = "fan"
 label = "Ventilateur"
+group = "Système"
 unit = "fan-control.service"
 
 [[service]]
 name = "monipi"
 label = "MoniPI"
+group = "Système"
 unit = "monipi.service"
 
 # Application metrics (read over local HTTP).

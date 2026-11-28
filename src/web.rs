@@ -135,7 +135,7 @@ async fn meta(State(app): State<App>) -> Response {
             "name": d.name, "label": d.label.as_deref().unwrap_or(&d.name), "mount": d.mount,
         })).collect::<Vec<_>>(),
         "services": cfg.services.iter().map(|s| json!({
-            "name": s.name, "label": s.label.as_deref().unwrap_or(&s.name), "unit": s.unit,
+            "name": s.name, "label": s.label.as_deref().unwrap_or(&s.name), "group": s.group, "unit": s.unit,
             "containers": s.containers, "on_demand": s.on_demand, "control": s.control,
         })).collect::<Vec<_>>(),
     }))

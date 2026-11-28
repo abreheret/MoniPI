@@ -12,67 +12,60 @@ ou les débits des torrents (phase 4).
 
 ## La page web
 
-![Vue d'ensemble : tuiles, alertes, disques, services, événements](docs/screenshots/overview.png)
+`http://<pi>:8090/`, ouverte sur le réseau local. Consulter ne demande rien ; démarrer ou arrêter un service
+demande le mot de passe (voir plus bas). Elle répond aux questions dans l'ordre où on se les pose :
+
+1. **Est-ce que tout va bien ?** Un bandeau en haut : « Tout va bien », ou chaque problème (service arrêté, disque
+   disparu, tunnel coupé, chaleur, sous-tension, sauvegarde trop vieille) avec un lien vers la page qui l'explique.
+2. **Que se passe-t-il en ce moment ?** Les lectures Plex (quoi, qui, sur quel appareil, transcodé ou non), les
+   débits des torrents, la sortie du VPN, la dernière sauvegarde, le ventilateur.
+3. **Qui consomme quoi ?** Le processeur et la mémoire répartis par service, en barre et en chiffres.
+4. **Que s'est-il passé ?** Les graphiques sur n'importe quelle période, et les événements.
+
+![Vue d'ensemble : bandeau, tuiles, en ce moment, qui consomme, services par thème, disques, événements](docs/screenshots/overview.png)
 
 <table>
 <tr>
-<td><img src="docs/screenshots/system.png" alt="Page Système : processeur empilé par service, processeur avec sa bande mini-maxi, par cœur, charge, attente disque"></td>
-<td><img src="docs/screenshots/services.png" alt="Page Services : CPU et mémoire moyens par service, tableau avec temps en marche et mini-courbe"></td>
+<td><img src="docs/screenshots/system.png" alt="Page Système : processeur empilé par service, puis le total, par cœur, la charge"></td>
+<td><img src="docs/screenshots/service-qbittorrent.png" alt="Un service : en marche ou non, CPU, mémoire, disque, ce que dit le programme, avec ses événements en repères"></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/service-qbittorrent.png" alt="Un service : en marche ou non, CPU, mémoire, disque, événements"></td>
 <td><img src="docs/screenshots/disks.png" alt="Page Disques : lectures et écritures empilées par service, puis chaque disque"></td>
+<td><img src="docs/screenshots/services.png" alt="Page Services : CPU et mémoire moyens par service, tableau regroupé par thème"></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/network.png" alt="Page Réseau : débit et volume par interface et pour le tunnel VPN"></td>
+<td><img src="docs/screenshots/network.png" alt="Page Réseau : débit et volume de la carte réseau, des torrents et du tunnel VPN"></td>
+<td><img src="docs/screenshots/events.png" alt="Page Événements : regroupés par jour, avec une recherche et un filtre par type"></td>
+</tr>
+<tr>
 <td><img src="docs/screenshots/overview-light.png" alt="Vue d'ensemble en thème clair"></td>
+<td align="center"><img src="docs/screenshots/mobile.png" width="260" alt="Vue d'ensemble sur un téléphone"></td>
 </tr>
 </table>
 
-*Captures faites après quatre heures d'historique, période « Tout ». La page Système commence par le processeur
-empilé par service, la page Disques par les lectures et écritures par service. Le thème clair suit le système, ou
-`?theme=light` dans l'adresse.*
+*Captures faites après cinq heures d'historique, période « Tout ».*
 
+Comment la lire :
 
-`http://<pi>:8090/`, ouverte sur le réseau local, en lecture seule, sans mot de passe. Les pages :
+- **Une couleur par service, partout.** Le bleu, c'est la Pi elle-même (son processeur, sa mémoire, sa
+  température…). Les 7 premiers services de la configuration ont chacun leur couleur, la même sur les cartes, dans
+  les graphiques et dans les répartitions ; les autres, et ce qui n'appartient à aucun service, sont en gris
+  (l'infobulle les détaille).
+- **Des graphiques qui travaillent ensemble.** Survoler un graphique trace le même instant sur tous les autres de la
+  page. Glisser sur un graphique zoome toute la page sur ce moment (Échap ou ✕ pour revenir). Les relances, les
+  conteneurs recréés, les démarrages et les actions apparaissent en traits verticaux ; leur texte s'affiche sous le
+  pointeur.
+- **La période** (de 1 h à tout l'historique) s'applique à tous les graphiques de la page ; `?range=<secondes>`
+  dans l'adresse la fixe. Jusqu'à 6 heures, les graphiques montrent les mesures toutes les 10 s et suivent chaque
+  nouvelle mesure ; au-delà, ils lisent les points à la minute, à l'heure ou au jour.
+- Chaque graphique a un bouton **« Tableau »** qui montre ses valeurs en tableau. Les services sont **regroupés**
+  par thème (`group` dans la configuration). Les événements sont regroupés par jour, avec une recherche. Le
+  **thème** suit le système ou se choisit en haut (auto, clair, sombre ; `?theme=` dans l'adresse). La page marche
+  sur téléphone.
 
-- **Vue d'ensemble** : processeur, mémoire, température, réseau, durée depuis le démarrage, alertes (service
-  arrêté, disque disparu, sous-tension, chaleur, disque presque plein), disques, une carte par service, derniers
-  événements. Mise à jour en direct.
-- **Système** : processeur (total avec sa bande mini-maxi, par cœur), charge, attente disque, mémoire, swap,
-  température, fréquence, sous-tension, et une année de moyennes par jour en calendrier.
-- **Disques** : place utilisée (avec une projection de la date où le disque sera plein), lectures et écritures,
-  temps occupé, monté ou non.
-- **Réseau** : débit par interface et par réseau de conteneur (le tunnel VPN), volume par heure, jour ou semaine.
-- **Services** : CPU et mémoire moyens et maximum de chaque service sur la période, temps en marche, une page
-  par service.
-- **Événements** : tous les événements de la période, filtrables par type.
-
-La période choisie (de 1 h à tout l'historique) s'applique à tous les graphiques ; `?range=<secondes>` dans
-l'adresse la fixe. Jusqu'à 6 heures, ils montrent
-les mesures toutes les 10 s et suivent chaque nouvelle mesure ; au-delà, ils lisent les points à la minute, à
-l'heure ou au jour. Chaque graphique a un tableau de ses valeurs. Les thèmes clair et sombre suivent le système.
-Les graphiques utilisent [Apache ECharts](https://echarts.apache.org), intégré au binaire (`web/vendor`).
-
-L'API JSON derrière : `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (ou `&step=`),
+Les graphiques utilisent [Apache ECharts](https://echarts.apache.org), intégré au binaire (`web/vendor`). L'API
+JSON derrière la page : `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (ou `&step=`),
 `/api/events?from=&to=&subjects=&limit=`, et `/api/live` (server-sent events, un par mesure).
-
-## Ce qu'il mesure
-
-Toutes les 10 secondes :
-
-| Domaine | Valeurs |
-|---|---|
-| Système | CPU (total et par cœur), attente disque, charge, mémoire, cache, swap, température, fréquence, sous-tension |
-| Réseau | octets/s reçus et envoyés, par interface |
-| Disques | monté ou non, place utilisée et libre, lectures et écritures en octets/s, temps occupé |
-| Services | en marche ou non, CPU (% d'un cœur), mémoire occupée (sans le cache de fichiers), lectures et écritures disque, et trafic réseau des conteneurs qui ont leur propre réseau (pour un conteneur VPN : le trafic du tunnel) |
-| Applications | lectures et transcodages Plex, et ce que chacun regarde (son API) ; débits de qBittorrent ; le tunnel VPN, son adresse publique et son pays, ses reconnexions (journal du conteneur VPN) ; vérifications HTTP une fois par minute (répond ou non, temps de réponse) ; âge d'un fichier (le témoin d'une sauvegarde) |
-| Événements | démarrages de la Pi, services qui démarrent, s'arrêtent ou sont relancés par systemd, conteneurs lancés ou arrêtés, disques montés ou disparus |
-
-Un service, c'est une unité systemd, plus les conteneurs Docker qu'elle lance s'il y en a : une unité
-`docker compose` ne fait que lancer, ses programmes tournent dans les conteneurs. La liste exacte des mesures et
-de leurs unités est en tête de [`src/collector.rs`](src/collector.rs).
 
 ## Démarrer et arrêter les services
 

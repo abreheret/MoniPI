@@ -232,12 +232,19 @@ impl Apps {
         Apps { plex_token: std::env::var(ENV_PLEX_TOKEN).ok().filter(|t| !t.is_empty()), ..Apps::default() }
     }
 
-    /// Text facts for the page: (key, value).
+    /// Text facts for the page: (key, value). `plex.playing`: one line per session, fields separated by tabs
+    /// (what, user, player, decision).
     pub fn info(&self) -> Vec<(String, String)> {
-        match &self.vpn_ip {
-            Some((ip, place)) => vec![("vpn.ip".into(), ip.clone()), ("vpn.place".into(), place.clone())],
-            None => Vec::new(),
+        let mut out = Vec::new();
+        if let Some((ip, place)) = &self.vpn_ip {
+            out.push(("vpn.ip".into(), ip.clone()));
+            out.push(("vpn.place".into(), place.clone()));
         }
+        if let Some(plays) = &self.plex {
+            let lines: Vec<String> = plays.iter().map(|p| format!("{}\t{}\t{}\t{}", p.what, p.user, p.player, p.decision)).collect();
+            out.push(("plex.playing".into(), lines.join("\n")));
+        }
+        out
     }
 
     pub fn sample(&mut self, cfg: &Config, ts: i64, out: &mut Samples, events: &mut Vec<Event>) {

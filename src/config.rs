@@ -106,6 +106,9 @@ pub struct Service {
     /// Name shown on the web page (default: `name`).
     #[serde(default)]
     pub label: Option<String>,
+    /// Heading the page groups it under ("Vidéo", "Système"...).
+    #[serde(default)]
+    pub group: Option<String>,
     /// systemd unit: its state, and the processes of its cgroup.
     pub unit: String,
     /// Docker containers whose processes belong to this service. A `docker compose` unit is only a

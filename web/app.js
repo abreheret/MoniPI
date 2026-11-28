@@ -1,4 +1,8 @@
 // MoniPI web page. Plain JavaScript, no build step. Charts: Apache ECharts (window.echarts).
+//
+// Reading order of the page, from what matters most: is everything fine (banner), what happens now, who uses
+// what, then the history. Colors: blue is the Pi itself, the first 7 services of the configuration have one
+// hue each, the same everywhere (cards, charts, shares); the other services and "the rest" are gray.
 'use strict';
 (() => {
   // ---------------------------------------------------------------- palette (validated, both modes chosen)
@@ -14,19 +18,38 @@
     { s: 3600, label: '1 h' }, { s: 21600, label: '6 h' }, { s: 86400, label: '24 h' }, { s: 604800, label: '7 j' },
     { s: 2592000, label: '30 j' }, { s: 31536000, label: '1 an' }, { s: 0, label: 'Tout' },
   ];
+  const COLORED = 7; // services with a hue of their own
 
   const S = {
     meta: null,
-    now: { ts: 0, values: {} },
+    now: { ts: 0, values: {}, info: {} },
     range: 21600,
-    charts: [], // { chart, onSample?, reload? } of the current page
+    custom: null, // { from, to } after a drag on a chart
+    charts: [], // { chart } and { reload } of the current page
     hooks: [], // functions(sample) of the current page
+    links: [], // time charts sharing a crosshair
+    eventsP: null, // events of the current period (markers on the charts)
+    session: { control: false, logged_in: false },
     renderId: 0,
   };
+
   // Address parameters (for links and screenshots): ?range=<seconds> and ?theme=light|dark.
   const URLP = new URLSearchParams(location.search);
-  if (['light', 'dark'].includes(URLP.get('theme'))) document.documentElement.dataset.theme = URLP.get('theme');
-  try { const v = URLP.get('range') ?? localStorage.getItem('monipi.range'); const r = Number(v); if (v !== null && v !== '' && RANGES.some((x) => x.s === r)) S.range = r; } catch (_) { /* private mode */ }
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* private mode */ } },
+  };
+  {
+    const v = URLP.get('range') ?? store.get('monipi.range');
+    const r = Number(v);
+    if (v !== null && v !== '' && RANGES.some((x) => x.s === r)) S.range = r;
+  }
+  let theme = ['light', 'dark'].includes(URLP.get('theme')) ? URLP.get('theme') : store.get('monipi.theme') || 'auto';
+  const applyTheme = () => {
+    if (theme === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  };
+  applyTheme();
 
   // ---------------------------------------------------------------- small helpers
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -50,9 +73,14 @@
     return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   };
   const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  // Slots are given in a fixed order per chart and never past 8.
+  // Slots in a fixed order, never past 8.
   const color = (i) => (isDark() ? SERIES.dark : SERIES.light)[Math.min(i, 7)];
   const nowSec = () => Math.floor(Date.now() / 1000);
+  const svcIndex = (name) => S.meta.services.findIndex((s) => s.name === name);
+  /** The service's hue (slots 2 to 8: slot 1, blue, is the Pi), or gray past the first 7. */
+  const svcColor = (name) => { const i = svcIndex(name); return i >= 0 && i < COLORED ? color(i + 1) : cssVar('--muted'); };
+  const swatch = (c) => h('span', { class: 'swatch', style: `background:${c}`, 'aria-hidden': 'true' });
+  const svcHref = (name) => `#/service/${encodeURIComponent(name)}`;
 
   // ---------------------------------------------------------------- formatting
   const NF = {};
@@ -94,10 +122,12 @@
   }
   const DT = {
     full: new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
-    day: new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+    day: new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+    dayShort: new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
     time: new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    hm: new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }),
   };
-  const fmtTs = (ts, step) => (step >= 86400 ? DT.day : DT.full).format(new Date(ts * 1000));
+  const fmtTs = (ts, step) => (step >= 86400 ? DT.dayShort : DT.full).format(new Date(ts * 1000));
   function duration(s) {
     if (s == null || s < 0) return '–';
     const d = Math.floor(s / 86400); const hh = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60);
@@ -105,6 +135,22 @@
     if (hh) return `${hh} h ${m} min`;
     return `${m} min`;
   }
+  function ago(ts) {
+    const s = nowSec() - ts;
+    if (s < 60) return "à l'instant";
+    if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+    if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+    return DT.full.format(new Date(ts * 1000));
+  }
+  const sameDay = (a, b) => new Date(a * 1000).toDateString() === new Date(b * 1000).toDateString();
+  function dayLabel(ts) {
+    const now = nowSec();
+    if (sameDay(ts, now)) return "Aujourd'hui";
+    if (sameDay(ts, now - 86400)) return 'Hier';
+    const t = DT.day.format(new Date(ts * 1000));
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  const span = (c) => `${DT.full.format(new Date(c.from * 1000))} → ${(sameDay(c.from, c.to) ? DT.hm : DT.full).format(new Date(c.to * 1000))}`;
   const localDay = (ts) => { const d = new Date(ts * 1000); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`; };
 
   const svcOf = (name) => S.meta.services.find((s) => s.name === name);
@@ -125,6 +171,7 @@
   const STATE_FR = { active: 'en marche', inactive: 'arrêté', failed: 'en échec', activating: 'en démarrage', deactivating: "en cours d'arrêt", reloading: 'rechargement' };
   const KIND_FR = { boot: 'Démarrage', service: 'Service', restart: 'Relance', container: 'Conteneur', disk: 'Disque', monipi: 'MoniPI', action: 'Action', vpn: 'VPN', plex: 'Plex' };
   const VERB_FR = { start: 'démarrage', stop: 'arrêt', restart: 'redémarrage' };
+  const DEC_FR = { transcode: 'transcodage', 'direct stream': 'flux direct', 'direct play': 'lecture directe' };
   function eventText(e) {
     const d = e.detail;
     let m = /^(\w+) -> (\w+) \((\S+)\)$/.exec(d);
@@ -134,8 +181,7 @@
     if ((m = /^started \(version (.+)\)$/.exec(d))) return `démarré (version ${m[1]})`;
     if (e.kind === 'plex') {
       const f = d.split(' · ');
-      const how = { transcode: 'transcodage', 'direct stream': 'flux direct', 'direct play': 'lecture directe' }[f[4]] || f[4];
-      if (f[0] === 'start') return `lecture : ${f[1]} (${f[2]}, ${f[3]}, ${how})`;
+      if (f[0] === 'start') return `lecture : ${f[1]} (${f[2]}, ${f[3]}, ${DEC_FR[f[4]] || f[4]})`;
       if (f[0] === 'stop') return `fin : ${f[1]} (${f[2]}, ${f[3]})`;
     }
     if (e.kind === 'vpn') {
@@ -160,10 +206,10 @@
     critical: '<path d="M3.5 1h5L11 3.5v5L8.5 11h-5L1 8.5v-5Z"/>',
     off: '<circle cx="6" cy="6" r="4.5" fill="none" stroke-width="1.5"/>',
   };
-  function statusIcon(kind) {
+  function statusIcon(kind, size = 12) {
     const c = kind === 'off' ? cssVar('--muted') : cssVar('--' + kind);
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    el.setAttribute('width', '12'); el.setAttribute('height', '12'); el.setAttribute('viewBox', '0 0 12 12');
+    el.setAttribute('width', size); el.setAttribute('height', size); el.setAttribute('viewBox', '0 0 12 12');
     el.setAttribute('aria-hidden', 'true');
     el.innerHTML = ICON[kind]; // fixed markup, no data
     el.setAttribute('fill', c); el.setAttribute('stroke', c);
@@ -172,7 +218,7 @@
   const status = (kind, text) => h('span', { class: 'status' }, statusIcon(kind), text);
   function svcStatus(svc, up) {
     if (up == null) return status('off', 'inconnu');
-    if (up >= 0.5) return status(svc.on_demand ? 'good' : 'good', svc.on_demand ? 'en cours' : 'en marche');
+    if (up >= 0.5) return status('good', svc.on_demand ? 'en cours' : 'en marche');
     return svc.on_demand ? status('off', 'en attente') : status('critical', 'arrêté');
   }
 
@@ -182,7 +228,14 @@
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
     return r.json();
   }
+  async function postJSON(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MoniPI': '1' }, body: JSON.stringify(body || {}) });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || r.status);
+    return text ? JSON.parse(text) : {};
+  }
   function bounds() {
+    if (S.custom) return { ...S.custom };
     const to = nowSec();
     const from = S.range ? to - S.range : Math.min(S.meta.first ?? to - 3600, to - 3600);
     return { from, to };
@@ -195,17 +248,28 @@
   const lineOf = (data, key) => data.series.find((s) => s.key === key);
   function mean(arr) { let s = 0; let n = 0; for (const v of arr) if (v != null) { s += v; n++; } return n ? s / n : null; }
   function max(arr) { let m = null; for (const v of arr) if (v != null && (m == null || v > m)) m = v; return m; }
+  /** Events of the period, fetched once per page (vertical markers on the charts). */
+  function periodEvents() {
+    if (!S.eventsP) {
+      const { from, to } = bounds();
+      S.eventsP = getJSON('/api/events?' + new URLSearchParams({ from, to: to + 60, limit: 1000 })).catch(() => []);
+    }
+    return S.eventsP;
+  }
+  /** System-wide markers: boots, actions from this page, restarts by systemd, recreated containers, disks. */
+  const SYSTEM_MARKS = (e) => ['boot', 'action', 'restart', 'disk'].includes(e.kind) || (e.kind === 'container' && e.detail === 'recreated');
 
-  // ---------------------------------------------------------------- charts
+  // ---------------------------------------------------------------- charts: common parts
   function chartTheme() {
     return {
       ink: cssVar('--ink'), ink2: cssVar('--ink-2'), muted: cssVar('--muted'), grid: cssVar('--grid'),
       axis: cssVar('--axis'), surface: cssVar('--surface'), ring: cssVar('--ring'),
     };
   }
-  function newChart(el) {
+  function newChart(el, linked = false) {
     const chart = echarts.init(el, null, { renderer: 'canvas' });
     S.charts.push({ chart });
+    if (linked) linkTime(chart, el);
     return chart;
   }
   function tooltipBase(t) {
@@ -245,29 +309,120 @@
       },
     };
   }
+  /** Events as thin vertical lines; their text shows when the pointer is on the line. */
+  function markLine(events, t) {
+    if (!events || !events.length) return undefined;
+    return {
+      symbol: ['none', 'none'], animation: false,
+      lineStyle: { color: t.muted, width: 1, type: 'solid', opacity: 0.6 },
+      label: { show: false },
+      emphasis: { lineStyle: { width: 2, opacity: 1 }, label: { show: true, position: 'insideEndTop', color: t.ink2, fontSize: 11, formatter: (p) => p.name } },
+      data: events.map((e) => ({ xAxis: e.ts * 1000, name: `${DT.hm.format(new Date(e.ts * 1000))} · ${subjectText(e)} : ${eventText(e)}` })),
+    };
+  }
+
+  // ---------------------------------------------------------------- charts: shared crosshair, drag to zoom
+  const isMouse = (ev) => ev && !(typeof TouchEvent !== 'undefined' && ev instanceof TouchEvent) && ev.pointerType !== 'touch';
+  function hideCross() { for (const l of S.links) l.line.style.display = 'none'; }
+  function showCross(tMs, src) {
+    for (const l of S.links) {
+      if (l === src) { l.line.style.display = 'none'; continue; }
+      let x = null;
+      try { x = l.chart.convertToPixel({ xAxisIndex: 0 }, tMs); } catch (_) { /* chart not drawn yet */ }
+      if (x == null || Number.isNaN(x) || x < 0 || x > l.el.clientWidth) { l.line.style.display = 'none'; continue; }
+      l.line.style.left = `${Math.round(x)}px`;
+      l.line.style.display = 'block';
+    }
+  }
+  /** Hovering one time chart draws the same instant on the others; dragging across one zooms the page. */
+  function linkTime(chart, el) {
+    const line = h('div', { class: 'xhair', 'aria-hidden': 'true' });
+    const sel = h('div', { class: 'xsel', 'aria-hidden': 'true' });
+    el.append(line, sel);
+    const link = { chart, el, line };
+    S.links.push(link);
+    const zr = chart.getZr();
+    const inGrid = (e) => { try { return chart.containPixel('grid', [e.offsetX, e.offsetY]); } catch (_) { return false; } };
+    let drag = null;
+    zr.on('mousemove', (e) => {
+      if (drag != null) {
+        sel.style.left = `${Math.min(drag, e.offsetX)}px`;
+        sel.style.width = `${Math.abs(e.offsetX - drag)}px`;
+      }
+      if (!inGrid(e)) { hideCross(); return; }
+      showCross(chart.convertFromPixel({ xAxisIndex: 0 }, e.offsetX), link);
+    });
+    zr.on('globalout', () => { hideCross(); drag = null; sel.style.display = 'none'; });
+    zr.on('mousedown', (e) => {
+      if (!isMouse(e.event) || (e.event && e.event.button !== 0) || !inGrid(e)) return;
+      drag = e.offsetX;
+      sel.style.left = `${drag}px`; sel.style.width = '0'; sel.style.display = 'block';
+    });
+    zr.on('mouseup', (e) => {
+      if (drag == null) return;
+      const x0 = Math.min(drag, e.offsetX); const x1 = Math.max(drag, e.offsetX);
+      drag = null; sel.style.display = 'none';
+      if (x1 - x0 < 8) return;
+      const t0 = Math.floor(chart.convertFromPixel({ xAxisIndex: 0 }, x0) / 1000);
+      const t1 = Math.ceil(chart.convertFromPixel({ xAxisIndex: 0 }, x1) / 1000);
+      if (t1 - t0 >= 60) setCustom(t0, t1);
+    });
+  }
+  function setCustom(from, to) {
+    S.custom = { from, to };
+    drawRanges();
+    render(true);
+  }
+  function clearCustom() {
+    if (!S.custom) return;
+    S.custom = null;
+    drawRanges();
+    render(true);
+  }
+
+  // ---------------------------------------------------------------- charts: cards
+  /** A card: title, current value, a "Tableau" switch (the chart's values as a table), the chart. */
+  function cardShell({ title, sub, full, size }) {
+    const nowEl = h('span', { class: 'now' });
+    const tableBtn = h('button', { type: 'button', class: 'tbl-btn', 'aria-expanded': 'false', title: 'Voir les valeurs en tableau' }, 'Tableau');
+    const chartEl = h('div', { class: 'chart' + (size ? ' ' + size : '') });
+    const stateEl = h('div', { class: 'state' }, 'Chargement…');
+    const tableBox = h('div', { class: 'scroll', hidden: true });
+    const card = h('section', { class: 'card chart-card loading' + (full ? ' full' : '') },
+      h('div', { class: 'card-head' }, h('h3', null, title), h('span', { class: 'head-right' }, nowEl, tableBtn)),
+      sub ? h('div', { class: 'sub' }, sub) : null, chartEl, stateEl, tableBox);
+    chartEl.style.display = 'none';
+    let fill = null;
+    tableBtn.addEventListener('click', () => {
+      const open = tableBox.hidden;
+      tableBox.hidden = !open;
+      tableBtn.setAttribute('aria-expanded', String(open));
+      tableBtn.classList.toggle('on', open);
+      if (open && fill) fill();
+    });
+    return { card, chartEl, stateEl, tableBox, nowEl, setFill: (f) => { fill = f; }, refresh: () => { if (!tableBox.hidden && fill) fill(); } };
+  }
+  function valuesTable(box, data, heads, rowsOf) {
+    const rows = [];
+    for (let j = data.ts.length - 1; j >= 0 && rows.length < 300; j--) {
+      const cells = rowsOf(j);
+      if (!cells) continue;
+      rows.push(h('tr', null, h('td', null, fmtTs(data.ts[j], data.step)), cells.map((c) => h('td', { class: 'num' }, c))));
+    }
+    box.replaceChildren(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Date'), heads.map((x) => h('th', { class: 'num' }, x)))), h('tbody', null, rows)));
+  }
 
   /**
-   * A card with one time chart. lines: [{key, label}] (at most 8, fixed slots). Options: unit (else from the
-   * first key), band (min-max wash around a single line), area, step, yMax, height class, sub.
+   * One time chart. lines: [{key, label, color?}] (at most 8). Options: unit (else from the first key), band
+   * (min-max wash around a single line, on by default), area, step, yMax, yMin, size, full, sub, marks (filter
+   * of the page's events drawn as markers).
    */
   function timeCard(title, lines, opts = {}) {
     const unit = opts.unit || unitOf(lines[0].key);
-    const chartEl = h('div', { class: 'chart' + (opts.size ? ' ' + opts.size : '') });
-    const nowEl = h('span', { class: 'now' });
-    const stateEl = h('div', { class: 'state' }, 'Chargement…');
-    const values = h('details', { class: 'values' }, h('summary', null, 'Valeurs'));
-    const card = h('section', { class: 'card loading' + (opts.full ? ' full' : '') },
-      h('div', { class: 'card-head' }, h('h3', null, title), nowEl),
-      opts.sub ? h('div', { class: 'sub' }, opts.sub) : null,
-      chartEl, stateEl, values);
-    chartEl.style.display = 'none';
-    let chart = null;
-    let data = null;
-    let win = null;
-
-    const showNow = () => {
-      if (lines.length === 1) nowEl.textContent = fmt(unit, S.now.values[lines[0].key]);
-    };
+    const c = cardShell({ title, sub: opts.sub, full: opts.full, size: opts.size });
+    let chart = null; let data = null; let win = null; let marks = null;
+    const colorOf = (l, i) => l.color || color(l.slot ?? i);
+    const showNow = () => { if (lines.length === 1) c.nowEl.textContent = fmt(unit, S.now.values[lines[0].key]); };
 
     function option() {
       const t = chartTheme();
@@ -276,21 +431,22 @@
       const series = [];
       lines.forEach((l, i) => {
         const s = lineOf(data, l.key);
-        const c = color(l.slot ?? i);
+        const col = colorOf(l, i);
         if (single && opts.band !== false) {
           // min-max wash: an invisible low line, then (high - low) stacked on it.
           series.push({ name: '_lo', type: 'line', stack: 'band', symbol: 'none', silent: true, lineStyle: { opacity: 0 },
             data: ts.map((x, j) => [x, s.lo[j]]), tooltip: { show: false } });
           series.push({ name: '_band', type: 'line', stack: 'band', symbol: 'none', silent: true, lineStyle: { opacity: 0 },
-            areaStyle: { color: c, opacity: 0.12 }, data: ts.map((x, j) => [x, s.hi[j] == null || s.lo[j] == null ? null : s.hi[j] - s.lo[j]]) });
+            areaStyle: { color: col, opacity: 0.12 }, data: ts.map((x, j) => [x, s.hi[j] == null || s.lo[j] == null ? null : s.hi[j] - s.lo[j]]) });
         }
         series.push({
           name: l.label, type: 'line', symbol: 'none', showSymbol: false, connectNulls: false, step: opts.step ? 'end' : false,
-          lineStyle: { width: 2, color: c, cap: 'round', join: 'round' }, itemStyle: { color: c },
-          areaStyle: opts.area || (single && opts.band === false) ? { color: c, opacity: 0.1 } : undefined,
+          lineStyle: { width: 2, color: col, cap: 'round', join: 'round' }, itemStyle: { color: col },
+          areaStyle: opts.area || (single && opts.band === false) ? { color: col, opacity: 0.1 } : undefined,
           emphasis: { disabled: true }, data: ts.map((x, j) => [x, s.mean[j]]),
         });
       });
+      series[series.length - 1].markLine = markLine(marks, t);
       return {
         animation: false,
         grid: { left: 8, right: 12, top: lines.length > 1 ? 34 : 14, bottom: 4, containLabel: true },
@@ -306,7 +462,7 @@
             const rows = lines.map((l, i) => {
               const s = lineOf(data, l.key);
               const range = single && s.lo[j] != null && s.lo[j] !== s.hi[j] ? `(${fmt(unit, s.lo[j])} – ${fmt(unit, s.hi[j])})` : '';
-              return { color: color(l.slot ?? i), value: fmt(unit, s.mean[j]), label: l.label, extra: range };
+              return { color: colorOf(l, i), value: fmt(unit, s.mean[j]), label: l.label, extra: range };
             });
             return tipRows(fmtTs(data.ts[j], data.step), rows);
           },
@@ -314,48 +470,40 @@
         series,
       };
     }
-
-    function fillTable() {
-      const scroll = h('div', { class: 'scroll' });
-      const rows = [];
-      for (let j = data.ts.length - 1; j >= 0 && rows.length < 200; j--) {
-        const vals = lines.map((l) => lineOf(data, l.key).mean[j]);
-        if (vals.every((v) => v == null)) continue;
-        rows.push(h('tr', null, h('td', null, fmtTs(data.ts[j], data.step)), vals.map((v) => h('td', { class: 'num' }, fmt(unit, v)))));
-      }
-      scroll.append(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Date'), lines.map((l) => h('th', { class: 'num' }, l.label)))), h('tbody', null, rows)));
-      values.querySelector('.scroll')?.remove();
-      values.append(scroll);
-    }
-    values.addEventListener('toggle', () => { if (values.open && data) fillTable(); });
+    c.setFill(() => valuesTable(c.tableBox, data, lines.map((l) => l.label), (j) => {
+      const vals = lines.map((l) => lineOf(data, l.key).mean[j]);
+      return vals.every((v) => v == null) ? null : vals.map((v) => fmt(unit, v));
+    }));
 
     async function load() {
-      card.classList.add('loading');
+      c.card.classList.add('loading');
       try {
-        win = opts.window ? opts.window() : bounds();
-        data = await fetchSeries(lines.map((l) => l.key), { ...win, step: opts.stepSecs });
+        win = bounds();
+        const [d, evs] = await Promise.all([fetchSeries(lines.map((l) => l.key), { ...win, step: opts.stepSecs }), opts.marks ? periodEvents() : null]);
+        data = d;
+        marks = evs ? evs.filter(opts.marks) : null;
         const any = data.series.some((s) => s.mean.some((v) => v != null));
-        stateEl.style.display = any ? 'none' : '';
-        stateEl.textContent = 'Pas encore de données sur cette période.';
-        chartEl.style.display = any ? '' : 'none';
+        c.stateEl.style.display = any ? 'none' : '';
+        c.stateEl.textContent = 'Pas de données sur cette période.';
+        c.chartEl.style.display = any ? '' : 'none';
         if (any) {
-          if (!chart) chart = newChart(chartEl);
+          if (!chart) chart = newChart(c.chartEl, true);
           chart.setOption(option(), true);
           chart.resize();
         }
-        if (values.open) fillTable();
+        c.refresh();
       } catch (e) {
-        stateEl.style.display = '';
-        stateEl.textContent = 'Erreur : ' + e.message;
+        c.stateEl.style.display = '';
+        c.stateEl.textContent = 'Erreur : ' + e.message;
       }
-      card.classList.remove('loading');
+      c.card.classList.remove('loading');
       showNow();
     }
 
-    // Live: in raw resolution, each sample is appended and the window slides.
+    // Live: in raw resolution, each sample is appended and the window slides (not on a zoomed period).
     function onSample(sample) {
       showNow();
-      if (!data || !chart || data.step !== S.meta.interval || opts.window) return;
+      if (!data || !chart || S.custom || data.step !== S.meta.interval) return;
       const ts = sample.ts;
       if (ts <= data.ts[data.ts.length - 1]) return;
       data.ts.push(ts);
@@ -374,29 +522,23 @@
     S.hooks.push(onSample);
     S.charts.push({ reload: load });
     load();
-    return card;
+    return c.card;
   }
 
   /**
    * One metric of every service, stacked, on top of the total it is part of (the CPU, the used memory, the
-   * disks' reads or writes): the total height is the Pi's. The first 7 services of the configuration keep their
-   * own color in every chart, whatever the period (color follows the service, never its rank); the others and
-   * what no service owns (kernel, other programs) are grouped in gray, detailed in the tooltip.
+   * disks' reads or writes): the total height is the Pi's. The first 7 services keep their hue in every chart,
+   * whatever the period (color follows the service, never its rank); the others and what no service owns (kernel,
+   * other programs) are grouped in gray, detailed in the tooltip. Clicking a name in the legend hides it.
    */
   function byServiceCard({ title, sub, metric, unit, totalKeys, scale = (v) => v }) {
-    const top = S.meta.services.slice(0, 7);
-    const rest = S.meta.services.slice(7);
+    const top = S.meta.services.slice(0, COLORED);
+    const rest = S.meta.services.slice(COLORED);
     const svcKey = (s) => `svc.${s.name}.${metric}`;
     const keys = [...totalKeys, ...S.meta.services.map(svcKey)];
-    const chartEl = h('div', { class: 'chart tall' });
-    const stateEl = h('div', { class: 'state' }, 'Chargement…');
-    const values = h('details', { class: 'values' }, h('summary', null, 'Valeurs'));
-    const card = h('section', { class: 'card full loading' },
-      h('div', { class: 'card-head' }, h('h3', null, title)),
-      h('div', { class: 'sub' }, `${sub} En gris : ${rest.map((s) => s.label).join(', ')}${rest.length ? ', ' : ''}le noyau et les programmes hors services.`),
-      chartEl, stateEl, values);
-    chartEl.style.display = 'none';
-    let chart = null; let data = null; let win = null; let layers = null; let total = null; let grays = null;
+    const c = cardShell({ title, full: true, size: 'tall',
+      sub: `${sub} En gris : ${rest.map((s) => s.label).join(', ')}${rest.length ? ', ' : ''}le noyau et les programmes hors services. Cliquez sur un nom pour le masquer.` });
+    let chart = null; let data = null; let win = null; let layers = null; let total = null; let grays = null; let marks = null;
 
     function compute() {
       total = data.ts.map((_, j) => {
@@ -409,13 +551,19 @@
       grays = rest.map((s) => ({ label: s.label, vals: val(s) }));
       // Samples of the total and of the services are not taken at the very same instant: never below zero.
       const other = total.map((v, j) => (v == null ? null : Math.max(0, v - per.reduce((a, x) => a + (x[j] ?? 0), 0))));
-      layers = [...top.map((s, i) => ({ label: s.label, color: color(i), vals: per[i] })),
+      layers = [...top.map((s, i) => ({ label: s.label, color: color(i + 1), vals: per[i] })),
         { label: 'Autres', color: cssVar('--muted'), vals: other }];
     }
-
     function option() {
       const t = chartTheme();
       const ts = data.ts.map((x) => x * 1000);
+      const series = layers.map((l) => ({
+        name: l.label, type: 'line', stack: 'total', symbol: 'none', showSymbol: false, connectNulls: false,
+        lineStyle: { width: 1.5, color: l.color }, itemStyle: { color: l.color },
+        areaStyle: { color: l.color, opacity: 0.28 }, emphasis: { disabled: true },
+        data: ts.map((x, j) => [x, l.vals[j]]),
+      }));
+      series[series.length - 1].markLine = markLine(marks, t);
       return {
         animation: false,
         grid: { left: 8, right: 12, top: 40, bottom: 4, containLabel: true },
@@ -436,73 +584,56 @@
             return tipRows(`${fmtTs(data.ts[j], data.step)} · total ${fmt(unit, total[j])}`, rows);
           },
         },
-        series: layers.map((l) => ({
-          name: l.label, type: 'line', stack: 'total', symbol: 'none', showSymbol: false, connectNulls: false,
-          lineStyle: { width: 1.5, color: l.color }, itemStyle: { color: l.color },
-          areaStyle: { color: l.color, opacity: 0.28 }, emphasis: { disabled: true },
-          data: ts.map((x, j) => [x, l.vals[j]]),
-        })),
+        series,
       };
     }
-
-    function fillTable() {
-      const scroll = h('div', { class: 'scroll' });
-      const rows = [];
-      for (let j = data.ts.length - 1; j >= 0 && rows.length < 200; j--) {
-        if (total[j] == null) continue;
-        rows.push(h('tr', null, h('td', null, fmtTs(data.ts[j], data.step)), h('td', { class: 'num' }, fmt(unit, total[j])),
-          layers.map((l) => h('td', { class: 'num' }, fmt(unit, l.vals[j])))));
-      }
-      scroll.append(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', { class: 'num' }, 'Total'),
-        layers.map((l) => h('th', { class: 'num' }, l.label)))), h('tbody', null, rows)));
-      values.querySelector('.scroll')?.remove();
-      values.append(scroll);
-    }
-    values.addEventListener('toggle', () => { if (values.open && data) fillTable(); });
+    c.setFill(() => valuesTable(c.tableBox, data, ['Total', ...layers.map((l) => l.label)],
+      (j) => (total[j] == null ? null : [fmt(unit, total[j]), ...layers.map((l) => fmt(unit, l.vals[j]))])));
 
     async function load() {
-      card.classList.add('loading');
+      c.card.classList.add('loading');
       try {
         win = bounds();
-        data = await fetchSeries(keys, { ...win, points: 400 });
+        const [d, evs] = await Promise.all([fetchSeries(keys, { ...win, points: 400 }), periodEvents()]);
+        data = d;
+        marks = evs.filter(SYSTEM_MARKS);
         compute();
         const any = total.some((v) => v != null);
-        stateEl.style.display = any ? 'none' : '';
-        stateEl.textContent = 'Pas encore de données sur cette période.';
-        chartEl.style.display = any ? '' : 'none';
+        c.stateEl.style.display = any ? 'none' : '';
+        c.stateEl.textContent = 'Pas de données sur cette période.';
+        c.chartEl.style.display = any ? '' : 'none';
         if (any) {
-          if (!chart) chart = newChart(chartEl);
+          if (!chart) chart = newChart(c.chartEl, true);
           chart.setOption(option(), true);
           chart.resize();
         }
-        if (values.open) fillTable();
+        c.refresh();
       } catch (e) {
-        stateEl.style.display = '';
-        stateEl.textContent = 'Erreur : ' + e.message;
+        c.stateEl.style.display = '';
+        c.stateEl.textContent = 'Erreur : ' + e.message;
       }
-      card.classList.remove('loading');
+      c.card.classList.remove('loading');
     }
     S.charts.push({ reload: load });
     load();
-    return card;
+    return c.card;
   }
 
-  function sparkline(el, ts, vals, unit, slot = 0) {
+  function sparkline(el, ts, vals, unit, col) {
     const chart = newChart(el);
-    const c = color(slot);
     const t = chartTheme();
     chart.setOption({
       animation: false,
       grid: { left: 0, right: 0, top: 2, bottom: 2 },
       xAxis: { type: 'time', show: false }, yAxis: { type: 'value', show: false, min: 0 },
-      tooltip: { ...tooltipBase(t), formatter: (ps) => tipRows(fmtTs(ts[ps[0].dataIndex], 60), [{ color: c, value: fmt(unit, vals[ps[0].dataIndex]), label: '' }]) },
-      series: [{ type: 'line', symbol: 'none', lineStyle: { width: 2, color: c }, areaStyle: { color: c, opacity: 0.1 }, emphasis: { disabled: true },
+      tooltip: { ...tooltipBase(t), formatter: (ps) => tipRows(fmtTs(ts[ps[0].dataIndex], 60), [{ color: col, value: fmt(unit, vals[ps[0].dataIndex]), label: '' }]) },
+      series: [{ type: 'line', symbol: 'none', lineStyle: { width: 2, color: col }, areaStyle: { color: col, opacity: 0.1 }, emphasis: { disabled: true },
         data: ts.map((x, j) => [x * 1000, vals[j]]) }],
     });
     return chart;
   }
 
-  // Ranked bars, one color (identity is the label, not the hue).
+  // Ranked bars, one hue (identity is the label, not the color).
   function barsCard(title, sub, items, unit) {
     const el = h('div', { class: 'chart', style: `height:${Math.max(120, items.length * 30 + 20)}px` });
     const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, title)), h('div', { class: 'sub' }, sub), el);
@@ -520,6 +651,7 @@
           label: { show: true, position: 'right', color: t.ink2, fontSize: 12, formatter: (p) => fmt(unit, sorted[p.dataIndex].value) },
           data: sorted.map((x) => x.value) }],
       });
+      chart.on('click', (p) => { const s = S.meta.services.find((x) => x.label === sorted[p.dataIndex].label); if (s) location.hash = svcHref(s.name); });
     });
     return card;
   }
@@ -538,7 +670,7 @@
       const chart = newChart(el);
       chart.setOption({
         animation: false,
-        tooltip: { ...tooltipBase(t), trigger: 'item', formatter: (p) => tipRows(DT.day.format(new Date(p.value[0] + 'T12:00:00Z')), [{ color: color(0), value: fmt(unit, p.value[1]), label: how === 'max' ? 'maximum' : 'moyenne' }]) },
+        tooltip: { ...tooltipBase(t), trigger: 'item', formatter: (p) => tipRows(DT.dayShort.format(new Date(p.value[0] + 'T12:00:00Z')), [{ color: color(0), value: fmt(unit, p.value[1]), label: how === 'max' ? 'maximum' : 'moyenne' }]) },
         visualMap: { show: false, min: how === 'max' ? Math.min(...pts.map((p) => p[1]), vmax) : 0, max: vmax, inRange: { color: isDark() ? SEQUENTIAL.dark : SEQUENTIAL.light } },
         calendar: {
           range: [localDay(from + 86400), localDay(to)], top: 22, left: 30, right: 8, bottom: 4, cellSize: ['auto', 14],
@@ -553,23 +685,51 @@
     return card;
   }
 
-  // ---------------------------------------------------------------- login and actions (phase 3)
-  S.session = { control: false, logged_in: false };
-  async function postJSON(url, body) {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MoniPI': '1' }, body: JSON.stringify(body || {}) });
-    const text = await r.text();
-    if (!r.ok) throw new Error(text || r.status);
-    return text ? JSON.parse(text) : {};
+  function volumeCard(title, rx, tx) {
+    const range = bounds();
+    const sp = range.to - range.from;
+    const step = sp <= 2 * 86400 ? 3600 : sp <= 400 * 86400 ? 86400 : 604800;
+    const per = { 3600: 'heure', 86400: 'jour', 604800: 'semaine' }[step];
+    const el = h('div', { class: 'chart' });
+    const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, `${title} par ${per}`)), h('div', { class: 'sub' }, 'Volume échangé (moyenne du débit × durée)'), el);
+    fetchSeries([rx, tx], { ...range, step }).then((data) => {
+      const t = chartTheme();
+      const vol = (key) => lineOf(data, key).mean.map((x) => (x == null ? null : x * step));
+      const a = vol(rx); const b = vol(tx);
+      const chart = newChart(el);
+      chart.setOption({
+        animation: false,
+        grid: { left: 8, right: 12, top: 34, bottom: 4, containLabel: true },
+        legend: { top: 0, left: 0, icon: 'rect', itemWidth: 12, itemHeight: 12, textStyle: { color: t.ink2, fontSize: 12 } },
+        ...axes(t, 'volume', {}),
+        xAxis: { type: 'category', data: data.ts.map((x) => fmtTs(x, step)), axisLine: { lineStyle: { color: t.axis } }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 11, hideOverlap: true } },
+        tooltip: { ...tooltipBase(t), axisPointer: { type: 'shadow', shadowStyle: { color: cssVar('--wash') } },
+          formatter: (ps) => tipRows(fmtTs(data.ts[ps[0].dataIndex], step), [
+            { color: color(0), value: fmt('volume', a[ps[0].dataIndex]), label: 'reçus' },
+            { color: color(1), value: fmt('volume', b[ps[0].dataIndex]), label: 'envoyés' }]) },
+        series: [
+          { name: 'Reçus', type: 'bar', barMaxWidth: 12, barGap: '20%', itemStyle: { color: color(0), borderRadius: [4, 4, 0, 0] }, data: a },
+          { name: 'Envoyés', type: 'bar', barMaxWidth: 12, itemStyle: { color: color(1), borderRadius: [4, 4, 0, 0] }, data: b },
+        ],
+      });
+    }).catch((e) => el.replaceWith(h('div', { class: 'state' }, 'Erreur : ' + e.message)));
+    return card;
   }
+
+  // ---------------------------------------------------------------- login and actions
   function drawSession() {
     const box = $('#session');
     if (!S.session.control) { box.replaceChildren(); return; }
     if (S.session.logged_in) {
       box.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: async () => {
-        await postJSON('/api/logout'); S.session.logged_in = false; drawSession(); render();
+        await postJSON('/api/logout'); S.session.logged_in = false; drawSession(); render(true);
       } }, 'Se déconnecter'));
       return;
     }
+    box.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: openLogin }, 'Se connecter'));
+  }
+  function openLogin() {
+    const box = $('#session');
     const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Mot de passe', 'aria-label': 'Mot de passe' });
     const msg = h('span', { class: 'sub' });
     const form = h('form', { class: 'login', onsubmit: async (ev) => {
@@ -577,15 +737,20 @@
       msg.textContent = 'Vérification…';
       try {
         await postJSON('/api/login', { password: pw.value });
-        S.session.logged_in = true; drawSession(); render();
+        S.session.logged_in = true; drawSession(); render(true);
       } catch (e) { msg.textContent = /wrong/.test(e.message) ? 'Mot de passe incorrect' : e.message; pw.select(); }
-    } }, pw, h('button', { type: 'submit' }, 'Entrer'), msg);
-    box.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: () => { box.replaceChildren(form); pw.focus(); } }, 'Se connecter'));
+    } }, pw, h('button', { type: 'submit' }, 'Entrer'), h('button', { type: 'button', class: 'link-btn', onclick: drawSession }, 'Annuler'), msg);
+    box.replaceChildren(form);
+    pw.focus();
   }
   // Buttons of one service: start when stopped, restart and stop when running. Stop and restart ask first.
   function controls(svc) {
     const box = h('span', { class: 'controls' });
-    if (!S.session.control || !S.session.logged_in || !svc.control) return box;
+    if (!S.session.control || !svc.control) return box;
+    if (!S.session.logged_in) {
+      box.append(h('button', { type: 'button', class: 'link-btn', onclick: openLogin }, 'Se connecter pour le démarrer ou l’arrêter'));
+      return box;
+    }
     const msg = h('span', { class: 'sub' });
     const run = async (action) => {
       msg.textContent = 'Demande envoyée…';
@@ -593,8 +758,8 @@
       catch (e) { msg.textContent = 'Refusé : ' + e.message; }
       setTimeout(draw, 4000);
     };
-    const ask = (action, label) => box.replaceChildren(
-      h('span', { class: 'sub' }, `${label} ${svc.label} ?`),
+    const ask = (action, verb) => box.replaceChildren(
+      h('span', { class: 'sub' }, `${verb} ${svc.label} ?`),
       h('button', { type: 'button', class: 'danger', onclick: () => run(action) }, 'Confirmer'),
       h('button', { type: 'button', onclick: () => draw() }, 'Annuler'), msg);
     function draw() {
@@ -609,170 +774,294 @@
     return box;
   }
 
-  // ---------------------------------------------------------------- pages
-  function svcKeys(svc) {
-    const k = ['up', 'cpu', 'mem', 'read', 'write'].map((m) => `svc.${svc.name}.${m}`);
-    if (S.now.values[`svc.${svc.name}.rx`] != null) k.push(`svc.${svc.name}.rx`, `svc.${svc.name}.tx`);
-    return k;
-  }
+  // ---------------------------------------------------------------- overview
+  /** Problems right now: [status, text, link]. */
   function alerts() {
     const v = S.now.values;
     const out = [];
-    if (v['sys.undervolt'] >= 0.5) out.push(['critical', "Sous-tension : l'alimentation de la Pi ne suffit pas"]);
+    if (v['sys.undervolt'] >= 0.5) out.push(['critical', "Sous-tension : l'alimentation de la Pi ne suffit pas", '#/system']);
     for (const d of S.meta.disks) {
-      if (v[`disk.${d.name}.mounted`] === 0) out.push(['critical', `${d.label} : non monté`]);
+      if (v[`disk.${d.name}.mounted`] === 0) out.push(['critical', `${d.label} : non monté`, '#/disks']);
       const used = v[`disk.${d.name}.used`]; const free = v[`disk.${d.name}.free`];
-      if (used != null && free != null && free / (used + free) < 0.1) out.push(['warning', `${d.label} : moins de 10 % de place libre`]);
+      if (used != null && free != null && free / (used + free) < 0.1) out.push(['warning', `${d.label} : moins de 10 % de place libre`, '#/disks']);
     }
     for (const s of S.meta.services) {
-      if (!s.on_demand && v[`svc.${s.name}.up`] === 0) out.push(['critical', `${s.label} : arrêté`]);
+      if (!s.on_demand && v[`svc.${s.name}.up`] === 0) out.push(['critical', `${s.label} : arrêté`, svcHref(s.name)]);
     }
     for (const [k, val] of Object.entries(v)) {
       let m = /^probe\.(.+)\.up$/.exec(k);
-      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} ne répond pas`]);
+      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} ne répond pas`, svcHref(m[1])]);
       m = /^svc\.(.+)\.tunnel$/.exec(k);
-      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} : tunnel coupé`]);
+      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} : tunnel coupé`, svcHref(m[1])]);
       m = /^file\.(.+)\.age$/.exec(k);
-      if (m && val > 30) out.push(['warning', `${svcOf(m[1])?.label || m[1]} : dernière réussite il y a ${fmt('hours', val)}`]);
+      if (m && val > 30) out.push(['warning', `${svcOf(m[1])?.label || m[1]} : dernière réussite il y a ${fmt('hours', val)}`, svcHref(m[1])]);
     }
-    if (v['sys.temp'] >= 80) out.push(['serious', `Température : ${fmt('temp', v['sys.temp'])}, la Pi ralentit vers 80-85 °C`]);
-    else if (v['sys.temp'] >= 75) out.push(['warning', `Température élevée : ${fmt('temp', v['sys.temp'])}`]);
+    if (v['sys.temp'] >= 80) out.push(['serious', `Température : ${fmt('temp', v['sys.temp'])}, la Pi ralentit vers 80-85 °C`, '#/system']);
+    else if (v['sys.temp'] >= 75) out.push(['warning', `Température élevée : ${fmt('temp', v['sys.temp'])}`, '#/system']);
+    return out;
+  }
+
+  function banner() {
+    const box = h('section', { class: 'banner', role: 'status' });
+    function paint() {
+      const v = S.now.values;
+      const al = alerts();
+      const worst = ['critical', 'serious', 'warning'].find((k) => al.some((a) => a[0] === k)) || 'good';
+      box.className = `banner ${worst}`;
+      if (!al.length) {
+        const always = S.meta.services.filter((s) => !s.on_demand);
+        const up = always.filter((s) => v[`svc.${s.name}.up`] >= 0.5).length;
+        const mounted = S.meta.disks.filter((d) => v[`disk.${d.name}.mounted`] === 1).length;
+        box.replaceChildren(statusIcon('good', 28), h('div', null,
+          h('div', { class: 'banner-title' }, 'Tout va bien'),
+          h('div', { class: 'banner-sub' }, `${up} services sur ${always.length} en marche · ${mounted} disques montés sur ${S.meta.disks.length} · ${fmt('temp', v['sys.temp'])}`)));
+      } else {
+        box.replaceChildren(statusIcon(worst, 28), h('div', null,
+          h('div', { class: 'banner-title' }, al.length === 1 ? 'Un problème' : `${al.length} problèmes`),
+          h('ul', { class: 'banner-list' }, al.map(([k, t, href]) => h('li', null, h('a', { href }, status(k, t)))))));
+      }
+    }
+    paint(); S.hooks.push(paint);
+    return box;
+  }
+
+  function tilesRow() {
+    const m = S.meta;
+    const iface = m.interfaces[0];
+    const mk = (lab, href) => {
+      const value = h('div', { class: 'value' }); const meta = h('div', { class: 'meta' }); const spark = h('div', { class: 'spark' });
+      const el = h('a', { class: 'card tile', href }, h('div', { class: 'label' }, lab), value, meta, spark);
+      return { el, value, meta, spark };
+    };
+    const cpu = mk('Processeur', '#/system'); const mem = mk('Mémoire', '#/system'); const tmp = mk('Température', '#/system');
+    const net = iface ? mk('Réseau', '#/network') : null; const up = mk('Allumée depuis', '#/events');
+    const memBar = h('div', { class: 'meter' }, h('span'));
+    mem.spark.replaceWith(memBar);
+    up.spark.remove();
+    function paint() {
+      const x = S.now.values;
+      cpu.value.textContent = fmt('pct', x['sys.cpu']);
+      cpu.meta.textContent = `charge ${fmt('num', x['sys.load1'])} · ${m.cores} cœurs`;
+      const used = x['sys.mem'];
+      mem.value.replaceChildren(fmt('bytes', used), h('small', null, ` / ${fmt('bytes', m.mem_total)}`));
+      mem.meta.textContent = `cache ${fmt('bytes', x['sys.cache'])} · swap ${fmt('bytes', x['sys.swap'])}`;
+      memBar.firstChild.style.width = used != null && m.mem_total ? `${Math.min(100, (used / m.mem_total) * 100)}%` : '0';
+      const t = x['sys.temp'];
+      const tk = t >= 80 ? 'serious' : t >= 75 ? 'warning' : null;
+      tmp.value.replaceChildren(...[fmt('temp', t), tk ? h('span', { class: 'value-icon' }, statusIcon(tk, 16)) : null].filter(Boolean));
+      const fan = S.meta.services.find((s) => x[`app.${s.name}.on`] != null);
+      tmp.meta.textContent = [fan ? `ventilateur ${x[`app.${fan.name}.on`] >= 0.5 ? 'en marche' : "à l'arrêt"}` : null,
+        `${fmt('mhz', x['sys.freq'])}`, x['sys.undervolt'] >= 0.5 ? 'sous-tension !' : null].filter(Boolean).join(' · ');
+      if (net) {
+        net.value.textContent = `↓ ${fmt('rate', x[`net.${iface}.rx`])}`;
+        net.meta.textContent = `↑ ${fmt('rate', x[`net.${iface}.tx`])} · ${iface}`;
+      }
+      up.value.textContent = duration(m.boot ? nowSec() - m.boot : null);
+      up.meta.textContent = `MoniPI depuis ${duration(nowSec() - m.started)}`;
+    }
+    paint(); S.hooks.push(paint);
+    // Trends of the last hour, in the de-emphasis gray: the number is the point, the line is context.
+    const keys = ['sys.cpu', 'sys.temp', ...(iface ? [`net.${iface}.rx`] : [])];
+    fetchSeries(keys, { from: nowSec() - 3600, to: nowSec(), points: 120 }).then((d) => {
+      const g = cssVar('--muted');
+      sparkline(cpu.spark, d.ts, lineOf(d, 'sys.cpu').mean, 'pct', g);
+      sparkline(tmp.spark, d.ts, lineOf(d, 'sys.temp').mean, 'temp', g);
+      if (net) sparkline(net.spark, d.ts, lineOf(d, `net.${iface}.rx`).mean, 'rate', g);
+    }).catch(() => {});
+    return h('div', { class: 'tiles' }, cpu.el, mem.el, tmp.el, net?.el, up.el);
+  }
+
+  /** What is happening now, in words: plays, torrents, the VPN, the backup, the fan. */
+  function activityCard() {
+    const list = h('div', { class: 'facts-list' });
+    const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'En ce moment')), list);
+    function paint() {
+      const v = S.now.values; const info = S.now.info || {};
+      const rows = [];
+      for (const s of S.meta.services) {
+        const n = s.name;
+        if (v[`app.${n}.streams`] != null) {
+          const plays = (info['plex.playing'] || '').split('\n').filter(Boolean).map((l) => l.split('\t'));
+          rows.push([s, plays.length ? plays.map(([what, user, player, dec]) => h('div', null, h('span', null, `▶ ${what}`),
+            h('span', { class: 'muted' }, ` — ${user}, ${player}, ${DEC_FR[dec] || dec}`))) : h('span', { class: 'muted' }, 'rien en lecture')]);
+        }
+        if (v[`app.${n}.dl`] != null) rows.push([s, `↓ ${fmt('rate', v[`app.${n}.dl`])} · ↑ ${fmt('rate', v[`app.${n}.ul`])}`]);
+        if (v[`svc.${n}.tunnel`] != null) {
+          rows.push([s, v[`svc.${n}.tunnel`] >= 0.5
+            ? `tunnel actif${info['vpn.place'] ? `, sortie ${info['vpn.place'].split(',')[0]} (${info['vpn.ip']})` : ''}`
+            : status('critical', 'tunnel coupé')]);
+        }
+        if (v[`file.${n}.age`] != null) rows.push([s, v[`svc.${n}.up`] >= 0.5 ? 'en cours' : `dernière réussite il y a ${fmt('hours', v[`file.${n}.age`])}`]);
+        else if (s.on_demand && v[`svc.${n}.up`] >= 0.5) rows.push([s, 'en cours']);
+        if (v[`app.${n}.on`] != null) rows.push([s, v[`app.${n}.on`] >= 0.5 ? 'tourne' : `à l'arrêt (${fmt('temp', v['sys.temp'])})`]);
+      }
+      list.replaceChildren(...(rows.length ? rows.map(([s, content]) => h('a', { class: 'fact', href: svcHref(s.name) },
+        h('span', { class: 'fact-name' }, swatch(svcColor(s.name)), s.label), h('span', { class: 'fact-val' }, content)))
+        : [h('div', { class: 'muted' }, 'Rien à signaler.')]));
+    }
+    paint(); S.hooks.push(paint);
+    return card;
+  }
+
+  /** Who uses the CPU and the memory right now: a thin segmented bar and the figures, in the services' hues. */
+  function shareCard() {
+    const box = h('div', { class: 'share' });
+    const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Qui consomme'), h('a', { class: 'more', href: '#/system' }, 'Historique →')), box);
+    const top = () => S.meta.services.slice(0, COLORED);
+    function block(title, totalText, total, parts, unit) {
+      const shown = parts.filter((p) => p.v > 0);
+      const sum = shown.reduce((a, p) => a + p.v, 0) || 1;
+      const ranked = [...shown].sort((a, b) => (a.name === '_other') - (b.name === '_other') || b.v - a.v);
+      return h('div', { class: 'share-block' },
+        h('div', { class: 'share-head' }, h('b', null, title), h('span', { class: 'muted' }, totalText)),
+        h('div', { class: 'segbar', role: 'img', 'aria-label': `${title} : ${ranked.map((p) => `${p.label} ${fmt(unit, p.v)}`).join(', ')}` },
+          shown.map((p) => h('span', { style: `width:${(p.v / sum) * 100}%;background:${p.color}` }))),
+        h('ul', { class: 'share-list' }, ranked.map((p) => h('li', null, swatch(p.color),
+          p.name === '_other' ? h('span', null, p.label) : h('a', { href: svcHref(p.name) }, p.label),
+          h('span', { class: 'num' }, fmt(unit, p.v))))));
+    }
+    function parts(metric, total, scale) {
+      const v = S.now.values;
+      const ps = top().map((s, i) => ({ name: s.name, label: s.label, color: color(i + 1), v: v[`svc.${s.name}.${metric}`] == null ? 0 : scale(v[`svc.${s.name}.${metric}`]) }));
+      const used = ps.reduce((a, p) => a + p.v, 0);
+      ps.push({ name: '_other', label: 'Autres et système', color: cssVar('--muted'), v: total == null ? 0 : Math.max(0, total - used) });
+      return ps;
+    }
+    function paint() {
+      const v = S.now.values; const cores = S.meta.cores || 1;
+      const cpu = v['sys.cpu']; const mem = v['sys.mem'];
+      box.replaceChildren(
+        block('Processeur', `${fmt('pct', cpu)} de la Pi`, cpu, parts('cpu', cpu, (x) => x / cores), 'pct'),
+        block('Mémoire', `${fmt('bytes', mem)} utilisés sur ${fmt('bytes', S.meta.mem_total)}`, mem, parts('mem', mem, (x) => x), 'bytes'));
+    }
+    paint(); S.hooks.push(paint);
+    return card;
+  }
+
+  /** The disks as a meter list: name, bar, figures. */
+  function disksCard() {
+    const list = h('div', { class: 'meter-list' });
+    const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, 'Disques'), h('a', { class: 'more', href: '#/disks' }, 'Détail →')), list);
+    function paint() {
+      const x = S.now.values;
+      list.replaceChildren(...S.meta.disks.map((d) => {
+        const k = `disk.${d.name}`;
+        const u = x[`${k}.used`]; const f = x[`${k}.free`];
+        const pct = u != null && f != null ? (u / (u + f)) * 100 : null;
+        const off = x[`${k}.mounted`] === 0;
+        return h('div', { class: 'meter-row' },
+          h('div', { class: 'meter-top' }, h('span', { class: 'meter-name' }, d.label), off ? status('critical', 'non monté') : h('span', { class: 'meter-fig' }, pct == null ? '–' : `${nf(0).format(pct)} %`)),
+          h('div', { class: 'meter' + (pct >= 90 ? ' warning' : '') }, h('span', { style: `width:${off || pct == null ? 0 : pct}%` })),
+          h('div', { class: 'meter-sub' }, off ? d.mount : `${fmt('bytes', u)} utilisés sur ${fmt('bytes', u + f)} · ${fmt('bytes', f)} libres`));
+      }));
+    }
+    paint(); S.hooks.push(paint);
+    return card;
+  }
+
+  function groupsOf(services) {
+    const out = [];
+    for (const s of services) {
+      const g = s.group || 'Services';
+      let e = out.find((x) => x.name === g);
+      if (!e) out.push(e = { name: g, items: [] });
+      e.items.push(s);
+    }
+    return out;
+  }
+
+  function serviceCards() {
+    const wrap = h('div');
+    const cards = [];
+    for (const g of groupsOf(S.meta.services)) {
+      const grid = h('div', { class: 'grid' });
+      for (const s of g.items) {
+        const st = h('span'); const cpu = h('b'); const mem = h('b'); const spark = h('div', { class: 'spark' }); const extra = h('div', { class: 'sub' });
+        grid.append(h('a', { class: 'card svc', href: svcHref(s.name) },
+          h('div', { class: 'row' }, h('span', { class: 'name' }, swatch(svcColor(s.name)), s.label), st),
+          h('div', { class: 'figures' }, h('span', null, 'CPU ', cpu), h('span', null, 'RAM ', mem)), extra, spark));
+        cards.push({ s, st, cpu, mem, spark, extra });
+      }
+      wrap.append(h('h3', { class: 'group-title' }, g.name), grid);
+    }
+    function paint() {
+      const x = S.now.values;
+      for (const c of cards) {
+        const n = c.s.name;
+        c.st.replaceChildren(svcStatus(c.s, x[`svc.${n}.up`]));
+        c.cpu.textContent = fmt('pct', x[`svc.${n}.cpu`]);
+        c.mem.textContent = fmt('bytes', x[`svc.${n}.mem`]);
+        const extra = [];
+        if (x[`probe.${n}.ms`] != null) extra.push(x[`probe.${n}.up`] === 0 ? 'ne répond pas' : `répond en ${fmt('ms', x[`probe.${n}.ms`])}`);
+        const plays = x[`app.${n}.streams`];
+        if (plays != null) extra.push(plays ? `${nf(0).format(plays)} lecture(s)` : 'aucune lecture');
+        if (x[`app.${n}.dl`] != null) extra.push(`↓ ${fmt('rate', x[`app.${n}.dl`])}`);
+        c.extra.textContent = extra.join(' · ');
+      }
+    }
+    paint(); S.hooks.push(paint);
+    // CPU of each service over the last hour, in its hue.
+    fetchSeries(S.meta.services.map((s) => `svc.${s.name}.cpu`), { from: nowSec() - 3600, to: nowSec(), points: 120 }).then((d) => {
+      for (const c of cards) { const l = lineOf(d, `svc.${c.s.name}.cpu`); if (l) sparkline(c.spark, d.ts, l.mean, 'pct', svcColor(c.s.name)); }
+    }).catch(() => {});
+    return wrap;
+  }
+
+  /** Events as a list grouped by day (newest first). */
+  function eventsList(evs, { compact = false } = {}) {
+    if (!evs.length) return h('div', { class: 'state' }, 'Aucun événement sur cette période.');
+    const out = h('div', { class: 'events' });
+    let day = null;
+    for (const e of evs) {
+      const d = dayLabel(e.ts);
+      if (!compact && d !== day) { out.append(h('div', { class: 'day-head' }, d)); day = d; }
+      const kind = KIND_FR[e.kind] || e.kind;
+      const subject = subjectText(e);
+      out.append(h('div', { class: 'event' + (e.kind === 'monipi' ? ' quiet' : '') },
+        h('span', { class: 'ev-time', title: DT.full.format(new Date(e.ts * 1000)) }, compact ? ago(e.ts) : DT.hm.format(new Date(e.ts * 1000))),
+        h('span', null, h('span', { class: 'kind' }, kind)),
+        // The type already says it (MoniPI's own start and stop): the subject is not repeated.
+        subject === kind ? h('span', { class: 'ev-subject' })
+          : svcOf(e.subject) ? h('a', { class: 'ev-subject', href: svcHref(e.subject) }, subject) : h('span', { class: 'ev-subject' }, subject),
+        h('span', { class: 'ev-text' }, eventText(e))));
+    }
     return out;
   }
 
   async function pageOverview(main) {
-    const v = () => S.now.values;
-    const m = S.meta;
-    // Tiles
-    const tile = (lab, valueEl, metaEl, spark) => h('section', { class: 'card tile' }, h('div', { class: 'label' }, lab), valueEl, metaEl, spark);
-    const cpuV = h('div', { class: 'value' }); const cpuM = h('div', { class: 'meta' });
-    const memV = h('div', { class: 'value' }); const memM = h('div', { class: 'meta' }); const memBar = h('div', { class: 'meter' }, h('span'));
-    const tmpV = h('div', { class: 'value' }); const tmpM = h('div', { class: 'meta' });
-    const netV = h('div', { class: 'value' }); const netM = h('div', { class: 'meta' });
-    const upV = h('div', { class: 'value' }); const upM = h('div', { class: 'meta' });
-    const cpuS = h('div', { class: 'spark' }); const tmpS = h('div', { class: 'spark' }); const netS = h('div', { class: 'spark' });
-    const iface = m.interfaces[0];
-    main.append(h('div', { class: 'tiles' },
-      tile('Processeur', cpuV, cpuM, cpuS),
-      tile('Mémoire', memV, memM, memBar),
-      tile('Température', tmpV, tmpM, tmpS),
-      iface ? tile(`Réseau (${iface})`, netV, netM, netS) : null,
-      tile('Allumée depuis', upV, upM)));
-    const alertBox = h('div', { class: 'alerts' });
-    main.append(h('h2', null, 'État'), alertBox);
-    const disksBox = h('div', { class: 'grid' });
-    main.append(h('h2', null, 'Disques'), disksBox);
-    const svcBox = h('div', { class: 'grid' });
-    main.append(h('h2', null, 'Services'), svcBox);
     const evBox = h('section', { class: 'card' });
-    main.append(h('h2', null, 'Derniers événements'), evBox);
-
-    const svcCards = m.services.map((s) => {
-      const st = h('span'); const cpu = h('b'); const mem = h('b'); const spark = h('div', { class: 'spark' }); const extra = h('div', { class: 'sub' });
-      const card = h('a', { class: 'card svc', href: `#/service/${encodeURIComponent(s.name)}` },
-        h('div', { class: 'row' }, h('span', { class: 'name' }, s.label), st),
-        h('div', { class: 'figures' }, h('span', null, 'CPU ', cpu), h('span', null, 'RAM ', mem)), extra, spark);
-      svcBox.append(card);
-      return { s, st, cpu, mem, spark, extra };
-    });
-    const diskCards = m.disks.map((d) => {
-      const st = h('span'); const bar = h('div', { class: 'meter' }, h('span')); const txt = h('div', { class: 'sub' });
-      disksBox.append(h('a', { class: 'card svc', href: '#/disks' }, h('div', { class: 'row' }, h('span', { class: 'name' }, d.label), st), bar, txt));
-      return { d, st, bar, txt };
-    });
-
-    function paint() {
-      const x = v();
-      cpuV.textContent = fmt('pct', x['sys.cpu']);
-      cpuM.textContent = `charge ${fmt('num', x['sys.load1'])} · ${m.cores} cœurs`;
-      const used = x['sys.mem'];
-      memV.replaceChildren(fmt('bytes', used), h('small', null, ` / ${fmt('bytes', m.mem_total)}`));
-      memM.textContent = `cache ${fmt('bytes', x['sys.cache'])} · swap ${fmt('bytes', x['sys.swap'])}`;
-      memBar.firstChild.style.width = used != null && m.mem_total ? `${Math.min(100, (used / m.mem_total) * 100)}%` : '0';
-      tmpV.textContent = fmt('temp', x['sys.temp']);
-      tmpM.textContent = `fréquence ${fmt('mhz', x['sys.freq'])}` + (x['sys.undervolt'] >= 0.5 ? ' · sous-tension !' : '');
-      if (iface) {
-        netV.replaceChildren(`↓ ${fmt('rate', x[`net.${iface}.rx`])}`);
-        netM.textContent = `↑ ${fmt('rate', x[`net.${iface}.tx`])} envoyés`;
-      }
-      upV.textContent = duration(m.boot ? nowSec() - m.boot : null);
-      upM.textContent = `MoniPI depuis ${duration(nowSec() - m.started)}`;
-      const al = alerts();
-      alertBox.replaceChildren(...(al.length ? al.map(([k, t]) => h('div', { class: 'card alert' }, status(k, t)))
-        : [h('div', { class: 'card alert' }, status('good', 'Tout fonctionne : services en marche, disques montés, température normale'))]));
-      for (const c of svcCards) {
-        c.st.replaceChildren(svcStatus(c.s, x[`svc.${c.s.name}.up`]));
-        c.cpu.textContent = fmt('pct', x[`svc.${c.s.name}.cpu`]);
-        c.mem.textContent = fmt('bytes', x[`svc.${c.s.name}.mem`]);
-        const extra = [];
-        if (x[`probe.${c.s.name}.ms`] != null) extra.push(`répond en ${fmt('ms', x[`probe.${c.s.name}.ms`])}`);
-        if (x[`app.${c.s.name}.dl`] != null) extra.push(`↓ ${fmt('rate', x[`app.${c.s.name}.dl`])} ↑ ${fmt('rate', x[`app.${c.s.name}.ul`])}`);
-        const n = x[`app.${c.s.name}.streams`];
-        if (n != null) extra.push(n ? `${nf(0).format(n)} lecture(s)${x[`app.${c.s.name}.transcodes`] ? `, dont ${nf(0).format(x[`app.${c.s.name}.transcodes`])} transcodée(s)` : ''}` : 'aucune lecture');
-        if (x[`svc.${c.s.name}.tunnel`] != null && S.now.info?.['vpn.place']) extra.push(`sortie : ${S.now.info['vpn.place'].split(',')[0]} (${S.now.info['vpn.ip']})`);
-        if (x[`app.${c.s.name}.on`] != null) extra.push(x[`app.${c.s.name}.on`] >= 0.5 ? 'tourne' : "à l'arrêt");
-        if (x[`file.${c.s.name}.age`] != null) extra.push(`dernière réussite il y a ${fmt('hours', x[`file.${c.s.name}.age`])}`);
-        c.extra.textContent = extra.join(' · ');
-      }
-      for (const c of diskCards) {
-        const k = `disk.${c.d.name}`;
-        const mounted = x[`${k}.mounted`];
-        const u = x[`${k}.used`]; const f = x[`${k}.free`];
-        c.st.replaceChildren(mounted === 0 ? status('critical', 'non monté') : status('good', 'monté'));
-        const pct = u != null && f != null ? (u / (u + f)) * 100 : null;
-        c.bar.className = 'meter' + (pct >= 90 ? ' warning' : '');
-        c.bar.firstChild.style.width = pct != null ? `${pct}%` : '0';
-        c.txt.textContent = pct != null ? `${fmt('bytes', u)} utilisés sur ${fmt('bytes', u + f)} (${nf(0).format(pct)} %) · ${fmt('bytes', f)} libres` : 'pas de mesure';
-      }
-    }
-    paint();
-    S.hooks.push(paint);
-
-    // Sparklines of the last hour.
-    const keys = ['sys.cpu', 'sys.temp', ...(iface ? [`net.${iface}.rx`] : []), ...m.services.map((s) => `svc.${s.name}.cpu`)];
-    const hour = { from: nowSec() - 3600, to: nowSec(), points: 120 };
-    fetchSeries(keys, hour).then((d) => {
-      const sp = (el, key, unit) => { const s = lineOf(d, key); if (s) sparkline(el, d.ts, s.mean, unit); };
-      sp(cpuS, 'sys.cpu', 'pct'); sp(tmpS, 'sys.temp', 'temp'); if (iface) sp(netS, `net.${iface}.rx`, 'rate');
-      for (const c of svcCards) sp(c.spark, `svc.${c.s.name}.cpu`, 'pct');
-    }).catch(() => {});
-
-    const evs = await getJSON('/api/events?limit=10');
-    evBox.replaceChildren(eventsTable(evs, false));
-    S.hooks.push((sample) => {
-      if (!sample.events?.length) return;
-      getJSON('/api/events?limit=10').then((e) => evBox.replaceChildren(eventsTable(e, false))).catch(() => {});
-    });
+    main.append(
+      banner(),
+      tilesRow(),
+      h('div', { class: 'grid two' }, activityCard(), shareCard()),
+      h('div', { class: 'section-head' }, h('h2', null, 'Services'), h('a', { class: 'more', href: '#/services' }, 'Comparer sur une période →')),
+      serviceCards(),
+      h('div', { class: 'grid two' }, disksCard(),
+        h('div', null, h('div', { class: 'card-head', style: 'margin:0 0 8px' }, h('h3', null, 'Derniers événements'), h('a', { class: 'more', href: '#/events' }, 'Tous →')), evBox)));
+    const refresh = () => getJSON('/api/events?limit=8').then((e) => evBox.replaceChildren(eventsList(e, { compact: true }))).catch(() => {});
+    await refresh();
+    S.hooks.push((sample) => { if (sample.events?.length) refresh(); });
   }
 
-  function eventsTable(evs, full) {
-    if (!evs.length) return h('div', { class: 'state' }, 'Aucun événement sur cette période.');
-    return h('table', { class: 'events' },
-      full ? h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Type'), h('th', null, 'Sujet'), h('th', null, 'Ce qui s\'est passé'))) : null,
-      h('tbody', null, evs.map((e) => h('tr', null,
-        h('td', null, DT.full.format(new Date(e.ts * 1000))),
-        h('td', null, h('span', { class: 'kind' }, KIND_FR[e.kind] || e.kind)),
-        h('td', null, subjectText(e)),
-        h('td', null, eventText(e))))));
-  }
-
+  // ---------------------------------------------------------------- pages with charts
   function pageSystem(main) {
     const cores = Array.from({ length: Math.min(8, S.meta.cores) }, (_, i) => ({ key: `sys.cpu${i}`, label: `Cœur ${i + 1}` }));
+    const mk = SYSTEM_MARKS;
     main.append(h('h2', null, 'Processeur'), h('div', { class: 'grid wide' },
       byServiceCard({ title: 'Processeur par service', metric: 'cpu', unit: 'pct', totalKeys: ['sys.cpu'], scale: (v) => v / (S.meta.cores || 1),
         sub: `Part de tout le processeur (${S.meta.cores} cœurs) ; la hauteur totale est l'occupation de la Pi.` }),
-      timeCard('Processeur', [{ key: 'sys.cpu', label: 'Processeur' }], { yMax: 100, sub: 'Moyenne des cœurs, avec le minimum et le maximum de chaque intervalle' }),
-      timeCard('Par cœur', cores, { yMax: 100 }),
-      timeCard('Charge', [{ key: 'sys.load1', label: 'Charge (1 min)' }], { sub: `Processus prêts ou en attente ; ${S.meta.cores} = tous les cœurs occupés` }),
-      timeCard('Attente disque', [{ key: 'sys.iowait', label: 'Attente disque' }], { sub: 'Temps où le processeur attend les disques' })));
+      timeCard('Processeur, total', [{ key: 'sys.cpu', label: 'Processeur' }], { yMax: 100, marks: mk, sub: 'Moyenne des cœurs, avec le minimum et le maximum de chaque intervalle' }),
+      timeCard('Par cœur', cores, { yMax: 100, marks: mk }),
+      timeCard('Charge', [{ key: 'sys.load1', label: 'Charge (1 min)' }], { marks: mk, sub: `Processus prêts ou en attente ; ${S.meta.cores} = tous les cœurs occupés` }),
+      timeCard('Attente disque', [{ key: 'sys.iowait', label: 'Attente disque' }], { marks: mk, sub: 'Temps où le processeur attend les disques' })));
     main.append(h('h2', null, 'Mémoire'), h('div', { class: 'grid wide' },
       byServiceCard({ title: 'Mémoire par service', metric: 'mem', unit: 'bytes', totalKeys: ['sys.mem'],
         sub: `Mémoire utilisée (sans le cache) sur ${fmt('bytes', S.meta.mem_total)} ; chaque service compte ce qu'il occupe sans pouvoir le rendre.` }),
-      timeCard('Mémoire', [{ key: 'sys.mem', label: 'Utilisée' }, { key: 'sys.cache', label: 'Cache' }], { yMax: S.meta.mem_total || undefined, sub: `${fmt('bytes', S.meta.mem_total)} au total ; le cache se libère à la demande` }),
-      timeCard('Swap', [{ key: 'sys.swap', label: 'Swap' }], { yMax: S.meta.swap_total || undefined, sub: `${fmt('bytes', S.meta.swap_total)} au total (zram, en mémoire compressée)` })));
+      timeCard('Mémoire, total', [{ key: 'sys.mem', label: 'Utilisée' }, { key: 'sys.cache', label: 'Cache' }], { yMax: S.meta.mem_total || undefined, marks: mk, sub: `${fmt('bytes', S.meta.mem_total)} au total ; le cache se libère à la demande` }),
+      timeCard('Swap', [{ key: 'sys.swap', label: 'Swap' }], { yMax: S.meta.swap_total || undefined, marks: mk, sub: `${fmt('bytes', S.meta.swap_total)} au total (zram, en mémoire compressée)` })));
     main.append(h('h2', null, 'Température et alimentation'), h('div', { class: 'grid wide' },
-      timeCard('Température', [{ key: 'sys.temp', label: 'Température' }], { yMin: 30, sub: 'La Pi 4 ralentit vers 80-85 °C' }),
-      timeCard('Fréquence du processeur', [{ key: 'sys.freq', label: 'Fréquence' }], { sub: 'Elle baisse quand la Pi chauffe ou manque de courant' }),
+      timeCard('Température', [{ key: 'sys.temp', label: 'Température' }], { yMin: 30, marks: mk, sub: 'La Pi 4 ralentit vers 80-85 °C' }),
+      timeCard('Fréquence du processeur', [{ key: 'sys.freq', label: 'Fréquence' }], { marks: mk, sub: 'Elle baisse quand la Pi chauffe ou manque de courant' }),
       timeCard('Sous-tension', [{ key: 'sys.undervolt', label: 'Sous-tension' }], { step: true, yMax: 1, band: false, size: 'short', full: true, sub: 'oui = alimentation insuffisante' })));
     main.append(h('h2', null, "Sur l'année"), h('div', { class: 'grid wide' },
       calendarCard('Processeur, moyenne par jour', '12 derniers mois, plus foncé = plus occupé', 'sys.cpu', 'mean', 'pct'),
@@ -804,73 +1093,44 @@
     const ntfs = S.meta.services.find((s) => s.unit.endsWith('.mount'));
     const note = ntfs ? ` Un disque NTFS est lu et écrit par son pilote : ce qu'il fait pour les autres services compte dans « ${ntfs.label} ».` : '';
     main.append(h('h2', null, 'Tous les disques, par service'), h('div', { class: 'grid wide' },
-      byServiceCard({ title: 'Lectures par service', metric: 'read', unit: 'rate', totalKeys: all('read'),
-        sub: `Lectures de tous les disques ensemble.${note}` }),
-      byServiceCard({ title: 'Écritures par service', metric: 'write', unit: 'rate', totalKeys: all('write'),
-        sub: `Écritures de tous les disques ensemble (sur la carte SD, elles l'usent).${note}` })));
+      byServiceCard({ title: 'Lectures par service', metric: 'read', unit: 'rate', totalKeys: all('read'), sub: `Lectures de tous les disques ensemble.${note}` }),
+      byServiceCard({ title: 'Écritures par service', metric: 'write', unit: 'rate', totalKeys: all('write'), sub: `Écritures de tous les disques ensemble (sur la carte SD, elles l'usent).${note}` })));
     for (const d of S.meta.disks) {
       const k = `disk.${d.name}`;
       const v = S.now.values;
       const total = (v[`${k}.used`] ?? 0) + (v[`${k}.free`] ?? 0);
       const proj = h('div', { class: 'sub' });
-      main.append(h('div', { class: 'head-line' }, h('h1', { style: 'font-size:17px' }, d.label),
+      const mk = (e) => e.kind === 'disk' && e.subject === d.name;
+      main.append(h('div', { class: 'head-line' }, h('h2', { style: 'margin:0' }, d.label),
         v[`${k}.mounted`] === 0 ? status('critical', 'non monté') : status('good', 'monté'), h('span', { class: 'facts' }, d.mount)));
       main.append(proj);
       main.append(h('div', { class: 'grid wide', style: 'margin-top:12px' },
-        timeCard('Espace utilisé', [{ key: `${k}.used`, label: 'Utilisé' }], { yMax: total || undefined, band: false, sub: total ? `sur ${fmt('bytes', total)}` : '' }),
-        timeCard('Lectures et écritures', [{ key: `${k}.read`, label: 'Lecture' }, { key: `${k}.write`, label: 'Écriture' }]),
-        timeCard('Temps occupé', [{ key: `${k}.busy`, label: 'Occupé' }], { yMax: 100, sub: 'Part du temps avec des lectures ou écritures en cours' }),
+        timeCard('Espace utilisé', [{ key: `${k}.used`, label: 'Utilisé' }], { yMax: total || undefined, band: false, marks: mk, sub: total ? `sur ${fmt('bytes', total)}` : '' }),
+        timeCard('Lectures et écritures', [{ key: `${k}.read`, label: 'Lecture' }, { key: `${k}.write`, label: 'Écriture' }], { marks: mk }),
+        timeCard('Temps occupé', [{ key: `${k}.busy`, label: 'Occupé' }], { yMax: 100, marks: mk, sub: 'Part du temps avec des lectures ou écritures en cours' }),
         timeCard('Monté', [{ key: `${k}.mounted`, label: 'Monté' }], { step: true, yMax: 1, band: false, size: 'short', full: true })));
       diskProjection(d, proj);
     }
   }
 
-  function volumeCard(title, rx, tx) {
-    const range = bounds();
-    const span = range.to - range.from;
-    const step = span <= 2 * 86400 ? 3600 : span <= 400 * 86400 ? 86400 : 604800;
-    const per = { 3600: 'heure', 86400: 'jour', 604800: 'semaine' }[step];
-    const el = h('div', { class: 'chart' });
-    const card = h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h3', null, `${title} par ${per}`)), h('div', { class: 'sub' }, 'Volume échangé (moyenne du débit × durée)'), el);
-    fetchSeries([rx, tx], { ...range, step }).then((data) => {
-      const t = chartTheme();
-      const vol = (key) => lineOf(data, key).mean.map((x) => (x == null ? null : x * step));
-      const a = vol(rx); const b = vol(tx);
-      const chart = newChart(el);
-      chart.setOption({
-        animation: false,
-        grid: { left: 8, right: 12, top: 34, bottom: 4, containLabel: true },
-        legend: { top: 0, left: 0, icon: 'rect', itemWidth: 12, itemHeight: 12, textStyle: { color: t.ink2, fontSize: 12 } },
-        ...axes(t, 'volume', {}),
-        xAxis: { type: 'category', data: data.ts.map((x) => fmtTs(x, step)), axisLine: { lineStyle: { color: t.axis } }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 11, hideOverlap: true } },
-        tooltip: { ...tooltipBase(t), axisPointer: { type: 'shadow', shadowStyle: { color: cssVar('--wash') } },
-          formatter: (ps) => tipRows(fmtTs(data.ts[ps[0].dataIndex], step), [
-            { color: color(0), value: fmt('volume', a[ps[0].dataIndex]), label: 'reçus' },
-            { color: color(1), value: fmt('volume', b[ps[0].dataIndex]), label: 'envoyés' }]) },
-        series: [
-          { name: 'Reçus', type: 'bar', barMaxWidth: 12, barGap: '20%', itemStyle: { color: color(0), borderRadius: [4, 4, 0, 0] }, data: a },
-          { name: 'Envoyés', type: 'bar', barMaxWidth: 12, itemStyle: { color: color(1), borderRadius: [4, 4, 0, 0] }, data: b },
-        ],
-      });
-    }).catch((e) => el.replaceWith(h('div', { class: 'state' }, 'Erreur : ' + e.message)));
-    return card;
-  }
-
   function pageNetwork(main) {
     for (const i of S.meta.interfaces) {
-      main.append(h('h2', null, `Interface ${i}`), h('div', { class: 'grid wide' },
-        timeCard('Débit', [{ key: `net.${i}.rx`, label: 'Reçu' }, { key: `net.${i}.tx`, label: 'Envoyé' }]),
+      main.append(h('h2', null, `Carte réseau (${i})`), h('div', { class: 'grid wide' },
+        timeCard('Débit', [{ key: `net.${i}.rx`, label: 'Reçu' }, { key: `net.${i}.tx`, label: 'Envoyé' }], { marks: SYSTEM_MARKS }),
         volumeCard('Volume', `net.${i}.rx`, `net.${i}.tx`)));
     }
     if (S.now.values['app.qbittorrent.dl'] != null) {
       main.append(h('h2', null, 'Torrents'), h('div', { class: 'grid wide' },
-        timeCard('Débits de qBittorrent', [{ key: 'app.qbittorrent.dl', label: 'Téléchargement' }, { key: 'app.qbittorrent.ul', label: 'Envoi' }], { sub: 'Selon qBittorrent lui-même (charge utile, sans le surcoût du VPN)' })));
+        timeCard('Débits de qBittorrent', [{ key: 'app.qbittorrent.dl', label: 'Téléchargement' }, { key: 'app.qbittorrent.ul', label: 'Envoi' }],
+          { sub: 'Selon qBittorrent lui-même (charge utile, sans le surcoût du VPN)' })));
     }
     for (const s of S.meta.services) {
       if (S.now.values[`svc.${s.name}.rx`] == null) continue;
+      const info = S.now.info || {};
       main.append(h('h2', null, s.label), h('div', { class: 'grid wide' },
         timeCard('Débit dans son réseau', [{ key: `svc.${s.name}.rx`, label: 'Reçu' }, { key: `svc.${s.name}.tx`, label: 'Envoyé' }],
-          { sub: S.now.values[`svc.${s.name}.tunnel`] != null && S.now.info?.['vpn.ip'] ? `Trafic du tunnel ; sortie ${S.now.info['vpn.ip']} (${S.now.info['vpn.place']})` : 'Pour un VPN : le trafic du tunnel' }),
+          { marks: (e) => e.kind === 'vpn' || e.subject === s.name,
+            sub: S.now.values[`svc.${s.name}.tunnel`] != null && info['vpn.ip'] ? `Trafic du tunnel ; sortie ${info['vpn.ip']} (${info['vpn.place']})` : 'Pour un VPN : le trafic du tunnel' }),
         volumeCard('Volume', `svc.${s.name}.rx`, `svc.${s.name}.tx`)));
     }
   }
@@ -887,14 +1147,15 @@
       return { s, cpu: mean(cpu.mean), cpuMax: max(cpu.hi), mem: mean(mem.mean), memMax: max(mem.hi), up: mean(up.mean), spark: cpu.mean };
     });
     const sparks = [];
-    const table = h('table', null,
-      h('thead', null, h('tr', null, h('th', null, 'Service'), h('th', null, 'État'), h('th', { class: 'num' }, 'CPU moyen'), h('th', { class: 'num hide-sm' }, 'CPU max'),
-        h('th', { class: 'num' }, 'RAM moyenne'), h('th', { class: 'num hide-sm' }, 'RAM max'), h('th', { class: 'num hide-sm' }, 'En marche'), h('th', { class: 'hide-sm' }, 'CPU sur la période'))),
-      h('tbody', null, rows.map((r) => {
+    const head = h('thead', null, h('tr', null, h('th', null, 'Service'), h('th', null, 'État'), h('th', { class: 'num' }, 'CPU moyen'), h('th', { class: 'num hide-sm' }, 'CPU max'),
+      h('th', { class: 'num' }, 'RAM moyenne'), h('th', { class: 'num hide-sm' }, 'RAM max'), h('th', { class: 'num hide-sm' }, 'En marche'), h('th', { class: 'hide-sm' }, 'CPU sur la période')));
+    const bodies = groupsOf(m.services).map((g) => h('tbody', null,
+      h('tr', { class: 'group-row' }, h('th', { colspan: '8' }, g.name)),
+      rows.filter((r) => g.items.includes(r.s)).map((r) => {
         const sp = h('div', { class: 'spark' });
-        sparks.push([sp, r.spark]);
-        return h('tr', { class: 'link', onclick: () => { location.hash = `#/service/${encodeURIComponent(r.s.name)}`; } },
-          h('td', null, h('a', { href: `#/service/${encodeURIComponent(r.s.name)}` }, r.s.label)),
+        sparks.push([sp, r.spark, svcColor(r.s.name)]);
+        return h('tr', { class: 'link', onclick: () => { location.hash = svcHref(r.s.name); } },
+          h('td', null, h('a', { class: 'svc-link', href: svcHref(r.s.name) }, swatch(svcColor(r.s.name)), r.s.label)),
           h('td', null, svcStatus(r.s, S.now.values[`svc.${r.s.name}.up`])),
           h('td', { class: 'num' }, fmt('pct', r.cpu)), h('td', { class: 'num hide-sm' }, fmt('pct', r.cpuMax)),
           h('td', { class: 'num' }, fmt('bytes', r.mem)), h('td', { class: 'num hide-sm' }, fmt('bytes', r.memMax)),
@@ -903,28 +1164,31 @@
       })));
     box.replaceChildren(
       h('div', { class: 'grid wide' },
-        barsCard('Processeur', 'Moyenne sur la période, en % d\'un cœur', rows.map((r) => ({ label: r.s.label, value: r.cpu })), 'pct'),
+        barsCard('Processeur', "Moyenne sur la période, en % d'un cœur", rows.map((r) => ({ label: r.s.label, value: r.cpu })), 'pct'),
         barsCard('Mémoire', 'Moyenne sur la période', rows.map((r) => ({ label: r.s.label, value: r.mem })), 'bytes')),
-      h('h2', null, 'Tous les services'), h('section', { class: 'card' }, table));
-    requestAnimationFrame(() => { for (const [el, vals] of sparks) sparkline(el, data.ts, vals, 'pct'); });
+      h('h2', null, 'Tous les services'), h('section', { class: 'card' }, h('table', null, head, bodies)));
+    requestAnimationFrame(() => { for (const [el, vals, col] of sparks) sparkline(el, data.ts, vals, 'pct', col); });
   }
 
   async function pageService(main, name) {
     const s = svcOf(name);
     if (!s) { main.append(h('div', { class: 'state' }, 'Service inconnu.')); return; }
     const k = (x) => `svc.${s.name}.${x}`;
+    const idx = svcIndex(s.name);
+    const own = idx >= 0 && idx < COLORED ? color(idx + 1) : undefined; // its hue on its own charts
     const st = h('span');
     const paint = () => st.replaceChildren(svcStatus(s, S.now.values[k('up')]));
     paint(); S.hooks.push(paint);
     main.append(h('a', { class: 'back', href: '#/services' }, '← Tous les services'),
-      h('div', { class: 'head-line' }, h('h1', null, s.label), st,
-        h('span', { class: 'facts' }, [s.unit, ...(s.containers.length ? [`conteneurs : ${s.containers.join(', ')}`] : [])].join(' · ')),
+      h('div', { class: 'head-line' }, h('h1', null, swatch(svcColor(s.name)), s.label), st,
+        h('span', { class: 'facts' }, [s.group, s.unit, ...(s.containers.length ? [`conteneurs : ${s.containers.join(', ')}`] : [])].filter(Boolean).join(' · ')),
         controls(s)));
+    const mk = (e) => e.subject === s.name || s.containers.includes(e.subject);
     const cards = [
-      timeCard('En marche', [{ key: k('up'), label: 'En marche' }], { step: true, yMax: 1, band: false, size: 'short', full: true }),
-      timeCard('Processeur', [{ key: k('cpu'), label: 'Processeur' }], { sub: "En % d'un cœur (100 % = un cœur entier)" }),
-      timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire que le service occupe sans pouvoir la rendre (sans le cache de fichiers)' }),
-      timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { sub: 'Lectures et écritures faites par le service lui-même' }),
+      timeCard('En marche', [{ key: k('up'), label: 'En marche', color: own }], { step: true, yMax: 1, band: false, size: 'short', full: true, marks: mk }),
+      timeCard('Processeur', [{ key: k('cpu'), label: 'Processeur', color: own }], { marks: mk, sub: "En % d'un cœur (100 % = un cœur entier)" }),
+      timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire', color: own }], { marks: mk, sub: 'Mémoire que le service occupe sans pouvoir la rendre (sans le cache de fichiers)' }),
+      timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { marks: mk, sub: 'Lectures et écritures faites par le service lui-même' }),
     ];
     // One chart per unit: never two scales on one axis.
     const extra = (prefix, title, sub) => {
@@ -935,109 +1199,137 @@
         const yesNo = u === 'bool';
         cards.push(timeCard(units.length > 1 ? `${title} (${group.map((x) => label(x).toLowerCase()).join(', ')})` : title,
           group.map((x) => ({ key: x, label: label(x) })),
-          yesNo ? { sub, step: true, yMax: 1, band: false, size: 'short', full: true } : { sub, yMin: 0 }));
+          yesNo ? { sub, step: true, yMax: 1, band: false, size: 'short', full: true, marks: mk } : { sub, yMin: 0, marks: mk }));
       }
     };
     if (S.now.values[k('tunnel')] != null) {
       const ip = S.now.info?.['vpn.ip'];
-      cards.push(timeCard('Tunnel VPN', [{ key: k('tunnel'), label: 'Tunnel VPN' }], { step: true, yMax: 1, band: false, size: 'short', full: true,
+      cards.push(timeCard('Tunnel VPN', [{ key: k('tunnel'), label: 'Tunnel VPN' }], { step: true, yMax: 1, band: false, size: 'short', full: true, marks: mk,
         sub: ip ? `Adresse publique ${ip} · ${S.now.info['vpn.place']}` : 'Interface du tunnel présente dans le réseau du conteneur' }));
     }
     extra(`app.${s.name}.`, 'Ce que dit le programme', 'Lu dans son API locale');
     extra(`probe.${s.name}.`, 'Temps de réponse', 'Vérifié une fois par minute');
     extra(`file.${s.name}.`, 'Âge de la dernière réussite', 'Heures depuis la dernière écriture du fichier témoin');
-    if (S.now.values[k('rx')] != null) cards.push(timeCard('Réseau', [{ key: k('rx'), label: 'Reçu' }, { key: k('tx'), label: 'Envoyé' }], { sub: 'Trafic de son propre réseau (tunnel VPN)' }));
+    if (S.now.values[k('rx')] != null) cards.push(timeCard('Réseau', [{ key: k('rx'), label: 'Reçu' }, { key: k('tx'), label: 'Envoyé' }], { marks: mk, sub: 'Trafic de son propre réseau (tunnel VPN)' }));
     main.append(h('div', { class: 'grid wide', style: 'margin-top:16px' }, cards));
     const evBox = h('section', { class: 'card' });
-    main.append(h('h2', null, 'Événements'), evBox);
-    const { from, to } = bounds();
-    const q = new URLSearchParams({ from, to: to + 60, subjects: [s.name, ...s.containers].join(','), limit: 200 });
-    evBox.replaceChildren(eventsTable(await getJSON('/api/events?' + q), true));
+    main.append(h('h2', null, 'Événements de la période'), evBox);
+    const evs = (await periodEvents()).filter(mk);
+    evBox.replaceChildren(eventsList(evs));
   }
 
-  async function pageEvents(main) {
-    const { from, to } = bounds();
-    const all = await getJSON('/api/events?' + new URLSearchParams({ from, to: to + 60, limit: 2000 }));
+  async function pageEventLog(main) {
+    const all = await periodEvents();
     const kinds = [...new Set(all.map((e) => e.kind))];
     const box = h('section', { class: 'card' });
+    const count = h('span', { class: 'sub' });
+    const search = h('input', { type: 'search', placeholder: 'Rechercher (service, titre, action…)', 'aria-label': 'Rechercher', oninput: () => draw() });
     const select = h('select', { 'aria-label': 'Type', onchange: () => draw() },
-      h('option', { value: '' }, 'Tous les types'), kinds.map((k) => h('option', { value: k }, KIND_FR[k] || k)));
-    const draw = () => box.replaceChildren(eventsTable(select.value ? all.filter((e) => e.kind === select.value) : all, true));
-    main.append(h('div', { class: 'toolbar' }, select, h('span', { class: 'sub' }, `${all.length} événement(s) sur la période`)), box);
+      h('option', { value: '' }, 'Tous les types'), kinds.map((x) => h('option', { value: x }, KIND_FR[x] || x)));
+    function draw() {
+      const q = search.value.trim().toLowerCase();
+      const list = all.filter((e) => (!select.value || e.kind === select.value)
+        && (!q || `${KIND_FR[e.kind] || e.kind} ${subjectText(e)} ${eventText(e)}`.toLowerCase().includes(q)));
+      count.textContent = `${list.length} événement(s)`;
+      box.replaceChildren(eventsList(list));
+    }
+    main.append(h('div', { class: 'toolbar' }, search, select, count), box);
     draw();
   }
 
   // ---------------------------------------------------------------- router
   const PAGES = {
     overview: { fn: pageOverview, ranges: false },
-    system: { fn: pageSystem, ranges: true },
-    disks: { fn: pageDisks, ranges: true },
-    network: { fn: pageNetwork, ranges: true },
-    services: { fn: pageServices, ranges: true },
+    system: { fn: pageSystem, ranges: true, title: 'Système', intro: 'Le processeur, la mémoire, la température et l’alimentation de la Pi, et la part de chaque service.' },
+    disks: { fn: pageDisks, ranges: true, title: 'Disques', intro: 'Ce que chaque service lit et écrit, puis la place, les lectures et les écritures de chaque disque.' },
+    network: { fn: pageNetwork, ranges: true, title: 'Réseau', intro: 'Les débits et les volumes de la carte réseau, des torrents et du tunnel VPN.' },
+    services: { fn: pageServices, ranges: true, title: 'Services', intro: 'Ce que chaque service a consommé sur la période. Cliquez sur un service pour le détail.' },
     service: { fn: pageService, ranges: true },
-    events: { fn: pageEvents, ranges: true },
+    events: { fn: pageEventLog, ranges: true, title: 'Événements', intro: 'Démarrages, arrêts, relances, conteneurs, disques, lectures Plex et connexions VPN, les plus récents en haut.' },
   };
   function disposeCharts() {
     for (const c of S.charts) c.chart?.dispose();
-    S.charts = []; S.hooks = [];
+    S.charts = []; S.hooks = []; S.links = []; S.eventsP = null;
   }
-  async function render() {
+  async function render(keepScroll = false) {
     const id = ++S.renderId;
+    const y = keepScroll ? window.scrollY : 0;
     const [, page = '', arg] = /^#\/?([^/]*)\/?(.*)$/.exec(location.hash) || [];
     const name = PAGES[page] ? page : 'overview';
+    const p = PAGES[name];
     for (const a of document.querySelectorAll('#nav a')) {
       if ((a.dataset.page === name) || (name === 'service' && a.dataset.page === 'services')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
-    $('#ranges').style.visibility = PAGES[name].ranges ? 'visible' : 'hidden';
+    $('.bar').hidden = !p.ranges;
     disposeCharts();
     const main = $('#main');
     main.replaceChildren();
-    try {
-      await PAGES[name].fn(main, decodeURIComponent(arg || ''));
-    } catch (e) {
+    if (p.title) main.append(h('div', { class: 'page-head' }, h('h1', null, p.title), h('p', { class: 'intro' }, p.intro)));
+    const done = Promise.resolve(p.fn(main, decodeURIComponent(arg || ''))).catch((e) => {
       if (id === S.renderId) main.append(h('div', { class: 'state' }, 'Erreur : ' + e.message));
-    }
+    });
+    window.scrollTo(0, y);
+    await done;
   }
   function drawRanges() {
     $('#ranges').replaceChildren(...RANGES.map((r) => h('button', {
-      type: 'button', 'aria-pressed': String(r.s === S.range),
+      type: 'button', 'aria-pressed': String(!S.custom && r.s === S.range),
       onclick: () => {
+        S.custom = null;
         S.range = r.s;
-        try { localStorage.setItem('monipi.range', String(r.s)); } catch (_) { /* private mode */ }
+        store.set('monipi.range', String(r.s));
         drawRanges(); render();
       },
     }, r.label)));
+    $('#custom').replaceChildren(S.custom
+      ? h('span', { class: 'chip' }, `Zoom : ${span(S.custom)}`, h('button', { type: 'button', class: 'chip-x', title: 'Revenir à la période (Échap)', 'aria-label': 'Annuler le zoom', onclick: clearCustom }, '✕'))
+      : h('span', { class: 'hint' }, 'Astuce : glissez sur un graphique pour zoomer'));
+  }
+  function drawTheme() {
+    const L = { auto: 'Thème : auto', light: 'Thème : clair', dark: 'Thème : sombre' };
+    const I = { auto: '◐', light: '☀', dark: '☾' };
+    $('#theme').replaceChildren(h('button', { type: 'button', class: 'link-btn', title: 'Changer de thème', onclick: () => {
+      theme = { auto: 'light', light: 'dark', dark: 'auto' }[theme];
+      store.set('monipi.theme', theme);
+      applyTheme(); drawTheme(); render(true);
+    } }, h('span', { 'aria-hidden': 'true' }, I[theme]), ' ', L[theme]));
   }
 
   // ---------------------------------------------------------------- live
   function connect() {
     const conn = $('#conn');
     const es = new EventSource('/api/live');
-    es.onopen = () => conn.replaceChildren(status('good', 'En direct'));
-    es.onerror = () => conn.replaceChildren(status('warning', 'Reconnexion…'));
+    const paint = (kind, text) => conn.replaceChildren(status(kind, text));
+    es.onopen = () => paint('good', 'En direct');
+    es.onerror = () => paint('warning', 'Reconnexion…');
     es.addEventListener('sample', (ev) => {
       let sample;
       try { sample = JSON.parse(ev.data); } catch (_) { return; }
       S.now = { ts: sample.ts, values: sample.values, info: sample.info || {} };
-      $('#updated').textContent = 'Mesure de ' + DT.time.format(new Date(sample.ts * 1000));
+      paint('good', `En direct · ${DT.time.format(new Date(sample.ts * 1000))}`);
+      conn.title = 'Dernière mesure';
       for (const f of S.hooks) { try { f(sample); } catch (e) { console.error(e); } }
     });
   }
 
   async function start() {
     [S.meta, S.now, S.session] = await Promise.all([getJSON('/api/meta'), getJSON('/api/now'), getJSON('/api/session')]);
-    drawSession();
+    S.now.info ||= {};
     $('#host').textContent = S.meta.host;
     $('#version').textContent = S.meta.version;
     document.title = `MoniPI · ${S.meta.host}`;
-    if (S.now.ts) $('#updated').textContent = 'Mesure de ' + DT.time.format(new Date(S.now.ts * 1000));
-    drawRanges();
-    window.addEventListener('hashchange', render);
+    drawSession(); drawRanges(); drawTheme();
+    window.addEventListener('hashchange', () => render());
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearCustom(); });
     let rt;
     window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => S.charts.forEach((c) => c.chart?.resize()), 100); });
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
-    // Charts coarser than the samples are reloaded every minute (live ones follow each sample).
-    setInterval(() => { if (!document.hidden) S.charts.forEach((c) => c.reload?.()); }, 60000);
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme === 'auto') render(true); });
+    // Charts coarser than the samples are reloaded every minute (live ones follow each sample); not a zoom.
+    setInterval(() => {
+      if (document.hidden || S.custom) return;
+      S.eventsP = null;
+      S.charts.forEach((c) => c.reload?.());
+    }, 60000);
     connect();
     render();
   }

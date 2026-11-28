@@ -19,8 +19,11 @@ never hold a secret, since it may become public.
   the part of the range it covers, weighted by how many samples a point stands for.
 - `src/web.rs`: axum on a single-thread tokio runtime (main thread); the collector runs in its own thread.
 - `web/`: the page (plain HTML/CSS/JS, no build step), embedded with `include_str!`; ECharts gzipped in
-  `web/vendor`. Colors are the validated palette of the data-viz method (light and dark both chosen);
-  text never takes a series color; status = icon + label. Check `node --check web/app.js` after edits.
+  `web/vendor`. Colors are the validated palette of the data-viz method (light and dark both chosen); slot 1
+  (blue) is the Pi itself, slots 2-8 the first 7 services of the config (same hue everywhere), gray the rest;
+  text never takes a series color; status = icon + label. Time charts share a crosshair and zoom by dragging
+  (`linkTime`); events are markers (`markLine`). Check `node --check web/app.js` after edits, and look at the
+  pages (headless Chrome via the DevTools protocol: Chrome's own --screenshot captures too early).
 
 ## Rules
 
