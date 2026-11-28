@@ -24,6 +24,12 @@ never hold a secret, since it may become public.
 - A disk that is not mounted records only `mounted = 0` (its mount point is an empty folder of the SD card).
 - Secrets (web password hash, session key: phase 3) go in `/etc/monipi/secrets.env`, tracked in PiConfig.
 
+## Commits
+
+The owner asked for it: in this repo, every commit Claude makes ends with the trailer
+`Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (author stays the owner). This overrides the global
+"never sign commits" rule, for MoniPI only.
+
 ## Build, test, deploy
 
 ```bash
