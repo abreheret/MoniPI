@@ -40,17 +40,21 @@ mount = "/mnt/music"
 # and its processes), and the Docker containers it runs. A docker compose unit is only a launcher: the
 # programs live in the containers.
 # on_demand = true: the service runs now and then (timer, path unit), so "stopped" is not an alert.
+# control = true: it can be started, stopped and restarted from the page, after login. The polkit rule
+# (/etc/polkit-1/rules.d/50-monipi.rules) must allow its unit too.
 [[service]]
 name = "plex"
 label = "Plex"
 unit = "plex.service"
 containers = ["plex"]
+control = true
 
 [[service]]
 name = "qbittorrent"
 label = "qBittorrent"
 unit = "qbittorrent.service"
 containers = ["qbittorrent"]
+control = true
 
 # Same unit as qBittorrent, other container. Its network traffic is the VPN tunnel, so the torrents'.
 [[service]]
@@ -63,16 +67,19 @@ containers = ["gluetun"]
 name = "jukepi"
 label = "JukePI"
 unit = "music-server.service"
+control = true
 
 [[service]]
 name = "photopi"
 label = "PhotoPI"
 unit = "photopi.service"
+control = true
 
 [[service]]
 name = "watch-downloads"
 label = "Tri des vidéos"
 unit = "watch-downloads.service"
+control = true
 
 # Started by jukepi-torrent-albums.path and .timer: "up" means "importing right now".
 [[service]]
@@ -80,6 +87,7 @@ name = "import-albums"
 label = "Import des albums"
 unit = "jukepi-torrent-albums.service"
 on_demand = true
+control = true
 
 # Started by pi-backup.timer at night: "up" means "backing up right now".
 [[service]]
@@ -87,6 +95,7 @@ name = "backup"
 label = "Sauvegarde nocturne"
 unit = "pi-backup.service"
 on_demand = true
+control = true
 
 [[service]]
 name = "fan"

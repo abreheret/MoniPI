@@ -9,6 +9,8 @@ Type=simple
 User=monipi
 Group=monipi
 ExecStart=/usr/local/bin/monipi --config /etc/monipi/config.toml run
+# Password hash of the page's actions (monipi set-password), root only. Without it the page is read only.
+EnvironmentFile=-/etc/monipi/secrets.env
 Restart=always
 RestartSec=10
 # Database in /var/lib/monipi (on the SD card: it must work without the USB disks).

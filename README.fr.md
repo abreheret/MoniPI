@@ -6,9 +6,9 @@ web avec des graphiques en direct. Écrit en Rust, il utilise environ 6 Mo de RA
 
 [English version](README.md)
 
-**Où en est le projet** : le collecteur (phase 1) et la page web en lecture seule (phase 2) fonctionnent.
-Viendront ensuite le démarrage et l'arrêt des services depuis la page (phase 3), puis les mesures des
-applications, comme les lectures Plex ou les débits des torrents (phase 4).
+**Où en est le projet** : le collecteur (phase 1), la page web (phase 2) et le démarrage ou l'arrêt des services
+depuis la page (phase 3) fonctionnent. Viendront ensuite les mesures des applications, comme les lectures Plex
+ou les débits des torrents (phase 4).
 
 ## La page web
 
@@ -71,6 +71,27 @@ Toutes les 10 secondes :
 Un service, c'est une unité systemd, plus les conteneurs Docker qu'elle lance s'il y en a : une unité
 `docker compose` ne fait que lancer, ses programmes tournent dans les conteneurs. La liste exacte des mesures et
 de leurs unités est en tête de [`src/collector.rs`](src/collector.rs).
+
+## Démarrer et arrêter les services
+
+Consulter la page ne demande rien. Démarrer, arrêter ou redémarrer un service demande le mot de passe, et
+seulement pour les services marqués `control = true` dans la configuration. Choisis le mot de passe sur la Pi
+(demandé deux fois, masqué ; 10 caractères au moins) :
+
+```bash
+sudo monipi --config /etc/monipi/config.toml set-password
+```
+
+Son hash argon2 va dans `/etc/monipi/secrets.env` (lisible par root seulement, transmis par systemd), et MoniPI
+redémarre. Sans lui, la page reste en lecture seule. Ensuite, « Se connecter » apparaît en haut, et la page de
+chaque service a ses boutons ; arrêter et redémarrer demandent confirmation, chaque action est notée dans les
+événements.
+
+Trois verrous : le cookie de session (HttpOnly, SameSite=Strict, 30 jours, oublié au redémarrage ; 5 mots de
+passe faux bloquent la connexion une minute), la liste `control` de la configuration, et une règle polkit qui
+ne laisse l'utilisateur `monipi` démarrer, arrêter et redémarrer que les unités listées (exemple dans PiConfig).
+Activer ou désactiver un service au démarrage n'est pas possible depuis la page. La page est en HTTP simple : sur
+le réseau local, le mot de passe passe en clair, comme pour la plupart des appareils de la maison.
 
 ## Comment il garde les données
 

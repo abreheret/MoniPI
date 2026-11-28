@@ -1,11 +1,12 @@
 [package]
 name = "monipi"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Lightweight monitor for a Raspberry Pi home server: system and per-service statistics with a long history"
 
 [dependencies]
+argon2 = "0.5"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 libc = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }

@@ -6,8 +6,8 @@ Rust, it uses about 6 MB of RAM.
 
 [Version française](README.fr.md)
 
-**Status**: the collector (phase 1) and the read-only web page (phase 2) work. Starting and stopping services
-from the page (phase 3) and application metrics such as Plex sessions or torrent speeds (phase 4) come next.
+**Status**: the collector (phase 1), the web page (phase 2) and starting or stopping services from it (phase 3)
+work. Application metrics such as Plex sessions or torrent speeds (phase 4) come next.
 
 ## The web page
 
@@ -67,6 +67,25 @@ Every 10 seconds:
 A service is a systemd unit plus, optionally, the Docker containers it starts: a `docker compose` unit is only a
 launcher, its programs live in the containers' cgroups. The exact metric keys and units are listed at the top of
 [`src/collector.rs`](src/collector.rs).
+
+## Starting and stopping services
+
+Reading the page needs no login. Starting, stopping and restarting a service does, and only for services marked
+`control = true` in the configuration. Set the password on the Pi (asked twice, hidden; at least 10 characters):
+
+```bash
+sudo monipi --config /etc/monipi/config.toml set-password
+```
+
+It writes its argon2 hash to `/etc/monipi/secrets.env` (root only, passed by systemd) and restarts MoniPI.
+Without it the page stays read only. Then "Se connecter" appears in the header, and each service page gets its
+buttons; stopping and restarting ask for a confirmation, every action is recorded in the events.
+
+Three locks: the session cookie (HttpOnly, SameSite=Strict, 30 days, sessions forgotten at restart; 5 wrong
+passwords lock the login for a minute), the `control` list of the configuration, and a polkit rule that lets
+the `monipi` user start, stop and restart only the listed units (example in PiConfig). Enabling or disabling a
+unit at boot is not possible from the page. The page is plain HTTP: on the local network the password travels
+unencrypted, as with most home appliances.
 
 ## How it stores data
 

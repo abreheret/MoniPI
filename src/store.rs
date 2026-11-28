@@ -140,6 +140,17 @@ impl Store {
         written
     }
 
+    /// Writes one event with a connection of its own (from the web server, next to the collector's writes).
+    pub fn append_event(path: &Path, e: &Event) -> Result<()> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute(
+            "INSERT INTO events (ts, kind, subject, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![e.ts, e.kind, e.subject, e.detail],
+        )?;
+        Ok(())
+    }
+
     /// One-minute points before this time are in the database; `i64::MAX` when nothing waits.
     pub fn written_until(&self) -> i64 {
         self.pending.keys().next().copied().unwrap_or(i64::MAX)

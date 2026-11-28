@@ -69,6 +69,10 @@ pub struct Service {
     /// Started on demand (by a timer, a path unit...): not running is normal, not an alert.
     #[serde(default)]
     pub on_demand: bool,
+    /// Can be started, stopped and restarted from the web page (after login). The polkit rule must allow
+    /// the unit too.
+    #[serde(default)]
+    pub control: bool,
 }
 
 fn default_interval() -> u64 {

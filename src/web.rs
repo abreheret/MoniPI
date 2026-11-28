@@ -1,20 +1,24 @@
-//! The web page and its JSON API. Read only, no login (phase 2): it shows what the collector measured.
+//! The web page and its JSON API. Reading is open to the local network; starting, stopping and restarting
+//! services needs the password (auth.rs), and only for the services the configuration marks `control = true`.
 
-use axum::extract::{Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
+use crate::auth::{self, Auth, LoginError};
+use crate::collector::Event;
 use crate::config::Config;
 use crate::live::{Live, BYE};
 use crate::store::Store;
@@ -31,6 +35,7 @@ const ECHARTS_GZ: &[u8] = include_bytes!("../web/vendor/echarts.min.js.gz");
 struct App {
     cfg: Arc<Config>,
     live: Arc<Live>,
+    auth: Arc<Auth>,
     started: i64,
 }
 
@@ -48,11 +53,15 @@ pub async fn serve(cfg: Arc<Config>, live: Arc<Live>, started: i64, stop: impl F
         .route("/api/series", get(series))
         .route("/api/events", get(events))
         .route("/api/live", get(live_stream))
-        .with_state(App { cfg, live, started });
+        .route("/api/session", get(session))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/action", post(action))
+        .with_state(App { cfg, live, auth: Arc::new(Auth::from_env()), started });
     let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
     eprintln!("web page on http://{listen}/");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+    let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async {
         let _ = rx.await;
     });
     tokio::select! {
@@ -127,7 +136,7 @@ async fn meta(State(app): State<App>) -> Response {
         })).collect::<Vec<_>>(),
         "services": cfg.services.iter().map(|s| json!({
             "name": s.name, "label": s.label.as_deref().unwrap_or(&s.name), "unit": s.unit,
-            "containers": s.containers, "on_demand": s.on_demand,
+            "containers": s.containers, "on_demand": s.on_demand, "control": s.control,
         })).collect::<Vec<_>>(),
     }))
     .into_response()
@@ -195,4 +204,106 @@ async fn live_stream(State(app): State<App>) -> Sse<impl Stream<Item = std::resu
         .take_while(|m| &**m != BYE)
         .map(|m| Ok(SseEvent::default().event("sample").data(&*m)));
     Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+}
+
+// ---------------------------------------------------------------- actions (phase 3)
+
+fn token(headers: &HeaderMap) -> Option<&str> {
+    auth::cookie_token(headers.get(header::COOKIE).and_then(|v| v.to_str().ok()))
+}
+
+async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
+    Json(json!({ "control": app.auth.enabled(), "logged_in": app.auth.check(token(&headers)) })).into_response()
+}
+
+#[derive(Deserialize)]
+struct LoginQ {
+    password: String,
+}
+
+async fn login(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, Json(q): Json<LoginQ>) -> Response {
+    if q.password.len() > 1024 {
+        return error(StatusCode::BAD_REQUEST, "password too long");
+    }
+    let auth = app.auth.clone();
+    // argon2 takes a few hundred milliseconds on a Pi: off the async thread.
+    let r = tokio::task::spawn_blocking(move || auth.login(&q.password)).await;
+    match r {
+        Ok(Ok(t)) => {
+            eprintln!("login from {}", peer.ip());
+            let cookie = format!("{}={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", auth::COOKIE, auth::SESSION_SECS);
+            ([(header::SET_COOKIE, cookie)], Json(json!({ "logged_in": true }))).into_response()
+        }
+        Ok(Err(LoginError::Disabled)) => error(StatusCode::FORBIDDEN, "no password set: actions are off (monipi set-password)"),
+        Ok(Err(LoginError::Wrong)) => {
+            eprintln!("wrong password from {}", peer.ip());
+            error(StatusCode::UNAUTHORIZED, "wrong password")
+        }
+        Ok(Err(LoginError::Locked(s))) => error(StatusCode::TOO_MANY_REQUESTS, format!("too many wrong passwords: wait {s} s")),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
+    app.auth.logout(token(&headers));
+    let cookie = format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0", auth::COOKIE);
+    ([(header::SET_COOKIE, cookie)], Json(json!({ "logged_in": false }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct ActionQ {
+    service: String,
+    action: String,
+}
+
+/// Starts, stops or restarts a service's unit through systemd, as the monipi user: the polkit rule
+/// (PiConfig) allows only a fixed list of units, on top of the `control` check here.
+async fn action(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(q): Json<ActionQ>) -> Response {
+    // A cross-site form cannot set this header (it would need a CORS preflight, which is refused).
+    if headers.get("x-monipi").and_then(|v| v.to_str().ok()) != Some("1") {
+        return error(StatusCode::FORBIDDEN, "missing X-MoniPI header");
+    }
+    if !app.auth.check(token(&headers)) {
+        return error(StatusCode::UNAUTHORIZED, "log in first");
+    }
+    let Some(svc) = app.cfg.services.iter().find(|s| s.name == q.service) else {
+        return error(StatusCode::NOT_FOUND, "unknown service");
+    };
+    if !svc.control {
+        return error(StatusCode::FORBIDDEN, "this service cannot be controlled from the page (control = false)");
+    }
+    if !["start", "stop", "restart"].contains(&q.action.as_str()) {
+        return error(StatusCode::BAD_REQUEST, "action: start, stop or restart");
+    }
+    let (unit, name, verb) = (svc.unit.clone(), svc.name.clone(), q.action.clone());
+    let db = app.cfg.db_path.clone();
+    let who = peer.ip().to_string();
+    let r = tokio::task::spawn_blocking(move || -> Result<()> {
+        // --no-block: queue the job and return (a backup started now runs for minutes).
+        let out = std::process::Command::new("systemctl")
+            .args(["--no-block", "--no-ask-password", &verb, "--", &unit])
+            .output()?;
+        let ok = out.status.success();
+        let detail = if ok {
+            format!("{verb} asked from {who}")
+        } else {
+            format!("{verb} refused ({})", String::from_utf8_lossy(&out.stderr).trim())
+        };
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        if let Err(e) = Store::append_event(&db, &Event::new(ts, "action", &name, detail.clone())) {
+            eprintln!("cannot record the action: {e}");
+        }
+        eprintln!("{name}: {detail}");
+        if ok {
+            Ok(())
+        } else {
+            Err(detail.into())
+        }
+    })
+    .await;
+    match r {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => error(StatusCode::BAD_GATEWAY, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }

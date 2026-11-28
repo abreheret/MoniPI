@@ -115,7 +115,8 @@
     return L[last] || key;
   }
   const STATE_FR = { active: 'en marche', inactive: 'arrêté', failed: 'en échec', activating: 'en démarrage', deactivating: "en cours d'arrêt", reloading: 'rechargement' };
-  const KIND_FR = { boot: 'Démarrage', service: 'Service', restart: 'Relance', container: 'Conteneur', disk: 'Disque', monipi: 'MoniPI' };
+  const KIND_FR = { boot: 'Démarrage', service: 'Service', restart: 'Relance', container: 'Conteneur', disk: 'Disque', monipi: 'MoniPI', action: 'Action' };
+  const VERB_FR = { start: 'démarrage', stop: 'arrêt', restart: 'redémarrage' };
   function eventText(e) {
     const d = e.detail;
     let m = /^(\w+) -> (\w+) \((\S+)\)$/.exec(d);
@@ -123,6 +124,8 @@
     if ((m = /^restarted by systemd \((\d+) in all\)$/.exec(d))) return `relancé par systemd (${m[1]} au total)`;
     if ((m = /^mounted \((.+)\)$/.exec(d))) return `monté (${m[1]})`;
     if ((m = /^started \(version (.+)\)$/.exec(d))) return `démarré (version ${m[1]})`;
+    if ((m = /^(start|stop|restart) asked from (.+)$/.exec(d))) return `${VERB_FR[m[1]]} demandé depuis ${m[2]}`;
+    if ((m = /^(start|stop|restart) refused \((.*)\)$/.exec(d))) return `${VERB_FR[m[1]]} refusé : ${m[2]}`;
     return { started: 'lancé', stopped: 'arrêté', 'not mounted': 'non monté', 'system started': 'la Pi a démarré' }[d] || d;
   }
   function subjectText(e) {
@@ -421,6 +424,62 @@
     return card;
   }
 
+  // ---------------------------------------------------------------- login and actions (phase 3)
+  S.session = { control: false, logged_in: false };
+  async function postJSON(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MoniPI': '1' }, body: JSON.stringify(body || {}) });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text || r.status);
+    return text ? JSON.parse(text) : {};
+  }
+  function drawSession() {
+    const box = $('#session');
+    if (!S.session.control) { box.replaceChildren(); return; }
+    if (S.session.logged_in) {
+      box.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: async () => {
+        await postJSON('/api/logout'); S.session.logged_in = false; drawSession(); render();
+      } }, 'Se déconnecter'));
+      return;
+    }
+    const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Mot de passe', 'aria-label': 'Mot de passe' });
+    const msg = h('span', { class: 'sub' });
+    const form = h('form', { class: 'login', onsubmit: async (ev) => {
+      ev.preventDefault();
+      msg.textContent = 'Vérification…';
+      try {
+        await postJSON('/api/login', { password: pw.value });
+        S.session.logged_in = true; drawSession(); render();
+      } catch (e) { msg.textContent = /wrong/.test(e.message) ? 'Mot de passe incorrect' : e.message; pw.select(); }
+    } }, pw, h('button', { type: 'submit' }, 'Entrer'), msg);
+    box.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: () => { box.replaceChildren(form); pw.focus(); } }, 'Se connecter'));
+  }
+  // Buttons of one service: start when stopped, restart and stop when running. Stop and restart ask first.
+  function controls(svc) {
+    const box = h('span', { class: 'controls' });
+    if (!S.session.control || !S.session.logged_in || !svc.control) return box;
+    const msg = h('span', { class: 'sub' });
+    const run = async (action) => {
+      msg.textContent = 'Demande envoyée…';
+      try { await postJSON('/api/action', { service: svc.name, action }); msg.textContent = `${VERB_FR[action]} demandé`; }
+      catch (e) { msg.textContent = 'Refusé : ' + e.message; }
+      setTimeout(draw, 4000);
+    };
+    const ask = (action, label) => box.replaceChildren(
+      h('span', { class: 'sub' }, `${label} ${svc.label} ?`),
+      h('button', { type: 'button', class: 'danger', onclick: () => run(action) }, 'Confirmer'),
+      h('button', { type: 'button', onclick: () => draw() }, 'Annuler'), msg);
+    function draw() {
+      const up = S.now.values[`svc.${svc.name}.up`] >= 0.5;
+      const b = [];
+      if (!up) b.push(h('button', { type: 'button', onclick: () => run('start') }, svc.on_demand ? 'Lancer maintenant' : 'Démarrer'));
+      if (up && !svc.on_demand) b.push(h('button', { type: 'button', onclick: () => ask('restart', 'Redémarrer') }, 'Redémarrer'));
+      if (up) b.push(h('button', { type: 'button', onclick: () => ask('stop', 'Arrêter') }, 'Arrêter'));
+      box.replaceChildren(...b, msg);
+    }
+    draw();
+    return box;
+  }
+
   // ---------------------------------------------------------------- pages
   function svcKeys(svc) {
     const k = ['up', 'cpu', 'mem', 'read', 'write'].map((m) => `svc.${svc.name}.${m}`);
@@ -696,7 +755,8 @@
     paint(); S.hooks.push(paint);
     main.append(h('a', { class: 'back', href: '#/services' }, '← Tous les services'),
       h('div', { class: 'head-line' }, h('h1', null, s.label), st,
-        h('span', { class: 'facts' }, [s.unit, ...(s.containers.length ? [`conteneurs : ${s.containers.join(', ')}`] : [])].join(' · '))));
+        h('span', { class: 'facts' }, [s.unit, ...(s.containers.length ? [`conteneurs : ${s.containers.join(', ')}`] : [])].join(' · ')),
+        controls(s)));
     const cards = [
       timeCard('En marche', [{ key: k('up'), label: 'En marche' }], { step: true, yMax: 1, band: false, size: 'short', full: true }),
       timeCard('Processeur', [{ key: k('cpu'), label: 'Processeur' }], { sub: "En % d'un cœur (100 % = un cœur entier)" }),
@@ -782,7 +842,8 @@
   }
 
   async function start() {
-    [S.meta, S.now] = await Promise.all([getJSON('/api/meta'), getJSON('/api/now')]);
+    [S.meta, S.now, S.session] = await Promise.all([getJSON('/api/meta'), getJSON('/api/now'), getJSON('/api/session')]);
+    drawSession();
     $('#host').textContent = S.meta.host;
     $('#version').textContent = S.meta.version;
     document.title = `MoniPI · ${S.meta.host}`;

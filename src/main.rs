@@ -1,5 +1,6 @@
 //! MoniPI: system and per-service statistics of a Raspberry Pi home server, with a long history.
 
+mod auth;
 mod cgroup;
 mod collector;
 mod config;
@@ -34,6 +35,7 @@ Commands:
   run      collect samples, store them and serve the web page (what the systemd service runs)
   status   show the database: sizes, last minute, last events
   check    check the configuration and print two samples taken one second apart (writes nothing)
+  set-password  set the password of the web page's actions (as root; restarts MoniPI)
   version  print the version
 
 The configuration is read from --config, else $MONIPI_CONFIG, else /etc/monipi/config.toml.";
@@ -77,6 +79,7 @@ fn main() {
         Some("run") => Config::load(&config).and_then(run),
         Some("status") => Config::load(&config).and_then(|c| status::print_db(&c.db_path)),
         Some("check") => Config::load(&config).and_then(|c| check(&c)),
+        Some("set-password") => auth::set_password(&config.with_file_name("secrets.env")),
         Some(other) => Err(format!("unknown command {other:?}\n\n{USAGE}").into()),
         None => Err(USAGE.into()),
     };

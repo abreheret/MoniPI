@@ -54,7 +54,8 @@ After a change of `deploy/monipi.service` or the Pi's `config.toml`, copy them i
 
 1. Collector + SQLite + systemd unit (done). Measured: 0.12 % of one core, ~6 MB RSS, ~20 MB/day of SD writes.
 2. Web page, read only, open on the LAN, port 8090 (done).
-3. Start/stop/restart from the page, behind a login; the polkit rule (PiConfig) allows only a fixed list of units.
+3. Start/stop/restart from the page, behind a login (done): `src/auth.rs` (argon2 hash from MONIPI_PASSWORD_HASH,
+   sessions in memory), `POST /api/action` (X-MoniPI header + cookie + `control = true` + polkit rule).
 4. Application metrics: Plex sessions (https://192.168.1.49:32400, no token needed on the LAN), qBittorrent API
    (no login from the Pi), VPN state, JukePI/PhotoPI health, backups, fan, USB disconnects.
 5. PiConfig integration: backup of the database and the binary, installer, docs.
