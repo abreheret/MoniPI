@@ -1,0 +1,135 @@
+//! Configuration file (TOML), by default `/etc/monipi/config.toml`.
+
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::Result;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Seconds between two samples. Must divide 60, so that samples fall on whole minutes.
+    #[serde(default = "default_interval")]
+    pub interval_secs: u64,
+    /// SQLite database.
+    #[serde(default = "default_db_path")]
+    pub db_path: PathBuf,
+    /// How long one-minute points are kept, in days. Hourly points are kept forever.
+    #[serde(default = "default_keep_minutes_days")]
+    pub keep_minutes_days: u32,
+    /// Docker Engine API socket, used to find the containers of a service.
+    #[serde(default = "default_docker_socket")]
+    pub docker_socket: PathBuf,
+    /// Network interfaces of the host to measure (e.g. `eth0`).
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    #[serde(default, rename = "disk")]
+    pub disks: Vec<Disk>,
+    #[serde(default, rename = "service")]
+    pub services: Vec<Service>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disk {
+    /// Short name, used in metric keys (`disk.<name>.used`).
+    pub name: String,
+    /// Mount point. Nothing but `mounted = 0` is recorded while it is not mounted.
+    pub mount: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    /// Short name, used in metric keys (`svc.<name>.cpu`).
+    pub name: String,
+    /// systemd unit: its state, and the processes of its cgroup.
+    pub unit: String,
+    /// Docker containers whose processes belong to this service. A `docker compose` unit is only a
+    /// launcher: the programs it starts live in the containers' own cgroups.
+    #[serde(default)]
+    pub containers: Vec<String>,
+}
+
+fn default_interval() -> u64 {
+    10
+}
+fn default_db_path() -> PathBuf {
+    PathBuf::from("/var/lib/monipi/monipi.db")
+}
+fn default_keep_minutes_days() -> u32 {
+    90
+}
+fn default_docker_socket() -> PathBuf {
+    PathBuf::from("/run/docker.sock")
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Config> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()).into())
+    }
+
+    pub fn parse(text: &str) -> Result<Config> {
+        let cfg: Config = toml::from_str(text)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.interval_secs == 0 || 60 % self.interval_secs != 0 {
+            return Err(format!(
+                "interval_secs = {}: it must divide 60 (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30 or 60)",
+                self.interval_secs
+            )
+            .into());
+        }
+        if self.keep_minutes_days == 0 {
+            return Err("keep_minutes_days must be at least 1".into());
+        }
+        check_names("disk", self.disks.iter().map(|d| d.name.as_str()))?;
+        check_names("service", self.services.iter().map(|s| s.name.as_str()))?;
+        Ok(())
+    }
+}
+
+/// Names end up in metric keys: lowercase letters, digits, `-` and `_`, each used once.
+fn check_names<'a>(kind: &str, names: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut seen = HashSet::new();
+    for name in names {
+        let ok = !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !ok {
+            return Err(format!("{kind} name {name:?}: use only a-z, 0-9, - and _").into());
+        }
+        if !seen.insert(name) {
+            return Err(format!("{kind} name {name:?} is used twice").into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_config_is_valid() {
+        let cfg = Config::parse(include_str!("../config.example.toml")).unwrap();
+        assert_eq!(cfg.interval_secs, 10);
+        assert!(cfg.services.iter().any(|s| s.name == "plex" && s.containers == ["plex"]));
+        assert!(cfg.disks.iter().any(|d| d.mount == Path::new("/mnt/usb")));
+    }
+
+    #[test]
+    fn defaults_and_errors() {
+        let cfg = Config::parse("").unwrap();
+        assert_eq!(cfg.interval_secs, 10);
+        assert_eq!(cfg.keep_minutes_days, 90);
+        assert!(Config::parse("interval_secs = 7").is_err());
+        assert!(Config::parse("[[disk]]\nname = \"Big Disk\"\nmount = \"/\"").is_err());
+        assert!(Config::parse("[[service]]\nname = \"a\"\nunit = \"a.service\"\n[[service]]\nname = \"a\"\nunit = \"b.service\"").is_err());
+        assert!(Config::parse("colour = \"blue\"").is_err());
+    }
+}

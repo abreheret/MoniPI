@@ -1,0 +1,85 @@
+# MoniPI configuration: /etc/monipi/config.toml
+# After a change: sudo systemctl restart monipi   (check it first: monipi --config FILE check)
+
+# Seconds between two samples. It must divide 60.
+interval_secs = 10
+# SQLite database. One-minute points are kept keep_minutes_days days, hourly points forever.
+db_path = "/var/lib/monipi/monipi.db"
+keep_minutes_days = 90
+# Docker Engine API, to find the containers of a service (read only).
+docker_socket = "/run/docker.sock"
+
+# Network interfaces of the Pi.
+interfaces = ["eth0"]
+
+# Disks: a short name (used in metric keys and in the web page) and the mount point.
+# While a disk is not mounted, only "mounted = 0" is recorded.
+[[disk]]
+name = "sd"
+mount = "/"
+
+[[disk]]
+name = "wd"
+mount = "/mnt/usb"
+
+[[disk]]
+name = "ssd"
+mount = "/mnt/music"
+
+# Services: a short name, the systemd unit (its state and its processes), and the Docker containers it
+# runs. A docker compose unit is only a launcher: the programs live in the containers.
+[[service]]
+name = "plex"
+unit = "plex.service"
+containers = ["plex"]
+
+[[service]]
+name = "qbittorrent"
+unit = "qbittorrent.service"
+containers = ["qbittorrent"]
+
+# Same unit as qBittorrent, other container. Its network traffic is the VPN tunnel, so the torrents'.
+[[service]]
+name = "vpn"
+unit = "qbittorrent.service"
+containers = ["gluetun"]
+
+[[service]]
+name = "jukepi"
+unit = "music-server.service"
+
+[[service]]
+name = "photopi"
+unit = "photopi.service"
+
+[[service]]
+name = "watch-downloads"
+unit = "watch-downloads.service"
+
+# Started by jukepi-torrent-albums.path and .timer: "up" means "importing right now".
+[[service]]
+name = "import-albums"
+unit = "jukepi-torrent-albums.service"
+
+# Started by pi-backup.timer at night: "up" means "backing up right now".
+[[service]]
+name = "backup"
+unit = "pi-backup.service"
+
+[[service]]
+name = "fan"
+unit = "fan-control.service"
+
+# The NTFS driver of the music SSD (ntfs-3g runs in user space): the SSD's reads and writes are done by
+# this process, not by JukePI or PhotoPI.
+[[service]]
+name = "ntfs-3g"
+unit = "mnt-music.mount"
+
+[[service]]
+name = "docker"
+unit = "docker.service"
+
+[[service]]
+name = "monipi"
+unit = "monipi.service"

@@ -1,0 +1,35 @@
+[Unit]
+Description=MoniPI monitor (system and per-service statistics)
+After=network.target docker.service time-sync.target
+# No RequiresMountsFor on purpose: MoniPI keeps running when a disk is missing, to show it.
+# The settings are in /etc/monipi/config.toml, not here: this file is replaced at each deploy.
+
+[Service]
+Type=simple
+User=monipi
+Group=monipi
+ExecStart=/usr/local/bin/monipi --config /etc/monipi/config.toml run
+Restart=always
+RestartSec=10
+# Database in /var/lib/monipi (on the SD card: it must work without the USB disks).
+StateDirectory=monipi
+StateDirectoryMode=0755
+Nice=5
+MemoryHigh=48M
+MemoryMax=96M
+# Reads /proc, /sys and the Docker socket, writes only its database.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
