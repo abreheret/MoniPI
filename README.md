@@ -61,7 +61,7 @@ Every 10 seconds:
 | System | CPU (total and per core), I/O wait, load, memory, cache, swap, temperature, CPU frequency, under-voltage |
 | Network | bytes/s received and sent, per interface |
 | Disks | mounted or not, used and free space, read and write bytes/s, busy time |
-| Services | up or not, CPU (% of one core), memory (working set), block I/O, and network traffic for containers with their own network (a VPN container: the tunnel's traffic) |
+| Services | up or not, CPU (% of one core), memory (held: anonymous + kernel, without the file cache), block I/O, and network traffic for containers with their own network (a VPN container: the tunnel's traffic) |
 | Applications | Plex sessions and transcodes, and what each one plays (its API); qBittorrent download and upload speeds; the VPN tunnel, its public address and location, its reconnections (the VPN container's log); HTTP checks once a minute (answers or not, response time); age of a file (a backup's marker) |
 | Events | boots, services starting, stopping or restarted by systemd, containers started or stopped, disks mounted or gone |
 

@@ -1,6 +1,6 @@
 [package]
 name = "monipi"
-version = "0.6.0"
+version = "0.7.1"
 edition = "2021"
 license = "MIT"
 description = "Lightweight monitor for a Raspberry Pi home server: system and per-service statistics with a long history"

@@ -39,6 +39,7 @@ mount = "/mnt/music"
 # Services: a short name (used in metric keys), the name shown on the web page, the systemd unit (its state
 # and its processes), and the Docker containers it runs. A docker compose unit is only a launcher: the
 # programs live in the containers.
+# The first 7 services get their own color in the per-service charts (the others are grouped in gray).
 # on_demand = true: the service runs now and then (timer, path unit), so "stopped" is not an alert.
 # control = true: it can be started, stopped and restarted from the page, after login. The polkit rule
 # (/etc/polkit-1/rules.d/50-monipi.rules) must allow its unit too.
@@ -75,6 +76,18 @@ label = "PhotoPI"
 unit = "photopi.service"
 control = true
 
+# The NTFS driver of the music SSD (ntfs-3g runs in user space): the SSD's reads and writes are done by
+# this process, not by JukePI or PhotoPI.
+[[service]]
+name = "ntfs-3g"
+label = "Pilote NTFS du SSD"
+unit = "mnt-music.mount"
+
+[[service]]
+name = "docker"
+label = "Docker"
+unit = "docker.service"
+
 [[service]]
 name = "watch-downloads"
 label = "Tri des vidéos"
@@ -101,18 +114,6 @@ control = true
 name = "fan"
 label = "Ventilateur"
 unit = "fan-control.service"
-
-# The NTFS driver of the music SSD (ntfs-3g runs in user space): the SSD's reads and writes are done by
-# this process, not by JukePI or PhotoPI.
-[[service]]
-name = "ntfs-3g"
-label = "Pilote NTFS du SSD"
-unit = "mnt-music.mount"
-
-[[service]]
-name = "docker"
-label = "Docker"
-unit = "docker.service"
 
 [[service]]
 name = "monipi"

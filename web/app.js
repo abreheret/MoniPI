@@ -377,6 +377,116 @@
     return card;
   }
 
+  /**
+   * One metric of every service, stacked, on top of the total it is part of (the CPU, the used memory, the
+   * disks' reads or writes): the total height is the Pi's. The first 7 services of the configuration keep their
+   * own color in every chart, whatever the period (color follows the service, never its rank); the others and
+   * what no service owns (kernel, other programs) are grouped in gray, detailed in the tooltip.
+   */
+  function byServiceCard({ title, sub, metric, unit, totalKeys, scale = (v) => v }) {
+    const top = S.meta.services.slice(0, 7);
+    const rest = S.meta.services.slice(7);
+    const svcKey = (s) => `svc.${s.name}.${metric}`;
+    const keys = [...totalKeys, ...S.meta.services.map(svcKey)];
+    const chartEl = h('div', { class: 'chart tall' });
+    const stateEl = h('div', { class: 'state' }, 'Chargement…');
+    const values = h('details', { class: 'values' }, h('summary', null, 'Valeurs'));
+    const card = h('section', { class: 'card full loading' },
+      h('div', { class: 'card-head' }, h('h3', null, title)),
+      h('div', { class: 'sub' }, `${sub} En gris : ${rest.map((s) => s.label).join(', ')}${rest.length ? ', ' : ''}le noyau et les programmes hors services.`),
+      chartEl, stateEl, values);
+    chartEl.style.display = 'none';
+    let chart = null; let data = null; let win = null; let layers = null; let total = null; let grays = null;
+
+    function compute() {
+      total = data.ts.map((_, j) => {
+        let t = null;
+        for (const k of totalKeys) { const v = lineOf(data, k).mean[j]; if (v != null) t = (t ?? 0) + v; }
+        return t;
+      });
+      const val = (s) => lineOf(data, svcKey(s)).mean.map((v) => (v == null ? null : scale(v)));
+      const per = top.map(val);
+      grays = rest.map((s) => ({ label: s.label, vals: val(s) }));
+      // Samples of the total and of the services are not taken at the very same instant: never below zero.
+      const other = total.map((v, j) => (v == null ? null : Math.max(0, v - per.reduce((a, x) => a + (x[j] ?? 0), 0))));
+      layers = [...top.map((s, i) => ({ label: s.label, color: color(i), vals: per[i] })),
+        { label: 'Autres', color: cssVar('--muted'), vals: other }];
+    }
+
+    function option() {
+      const t = chartTheme();
+      const ts = data.ts.map((x) => x * 1000);
+      return {
+        animation: false,
+        grid: { left: 8, right: 12, top: 40, bottom: 4, containLabel: true },
+        legend: { top: 0, left: 0, icon: 'rect', itemWidth: 14, itemHeight: 8, itemGap: 14, textStyle: { color: t.ink2, fontSize: 12 } },
+        ...axes(t, unit, { xMin: win.from * 1000, xMax: win.to * 1000 }),
+        tooltip: {
+          ...tooltipBase(t),
+          formatter: (ps) => {
+            const j = ps[0]?.dataIndex ?? 0;
+            const rows = [];
+            for (const l of layers.filter((x) => x.vals[j] != null).sort((a, b) => b.vals[j] - a.vals[j])) {
+              rows.push({ color: l.color, value: fmt(unit, l.vals[j]), label: l.label });
+              if (l.label !== 'Autres') continue;
+              for (const g of grays.filter((x) => x.vals[j] > 0).sort((a, b) => b.vals[j] - a.vals[j])) {
+                rows.push({ color: 'transparent', value: fmt(unit, g.vals[j]), label: `dont ${g.label}` });
+              }
+            }
+            return tipRows(`${fmtTs(data.ts[j], data.step)} · total ${fmt(unit, total[j])}`, rows);
+          },
+        },
+        series: layers.map((l) => ({
+          name: l.label, type: 'line', stack: 'total', symbol: 'none', showSymbol: false, connectNulls: false,
+          lineStyle: { width: 1.5, color: l.color }, itemStyle: { color: l.color },
+          areaStyle: { color: l.color, opacity: 0.28 }, emphasis: { disabled: true },
+          data: ts.map((x, j) => [x, l.vals[j]]),
+        })),
+      };
+    }
+
+    function fillTable() {
+      const scroll = h('div', { class: 'scroll' });
+      const rows = [];
+      for (let j = data.ts.length - 1; j >= 0 && rows.length < 200; j--) {
+        if (total[j] == null) continue;
+        rows.push(h('tr', null, h('td', null, fmtTs(data.ts[j], data.step)), h('td', { class: 'num' }, fmt(unit, total[j])),
+          layers.map((l) => h('td', { class: 'num' }, fmt(unit, l.vals[j])))));
+      }
+      scroll.append(h('table', null, h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', { class: 'num' }, 'Total'),
+        layers.map((l) => h('th', { class: 'num' }, l.label)))), h('tbody', null, rows)));
+      values.querySelector('.scroll')?.remove();
+      values.append(scroll);
+    }
+    values.addEventListener('toggle', () => { if (values.open && data) fillTable(); });
+
+    async function load() {
+      card.classList.add('loading');
+      try {
+        win = bounds();
+        data = await fetchSeries(keys, { ...win, points: 400 });
+        compute();
+        const any = total.some((v) => v != null);
+        stateEl.style.display = any ? 'none' : '';
+        stateEl.textContent = 'Pas encore de données sur cette période.';
+        chartEl.style.display = any ? '' : 'none';
+        if (any) {
+          if (!chart) chart = newChart(chartEl);
+          chart.setOption(option(), true);
+          chart.resize();
+        }
+        if (values.open) fillTable();
+      } catch (e) {
+        stateEl.style.display = '';
+        stateEl.textContent = 'Erreur : ' + e.message;
+      }
+      card.classList.remove('loading');
+    }
+    S.charts.push({ reload: load });
+    load();
+    return card;
+  }
+
   function sparkline(el, ts, vals, unit, slot = 0) {
     const chart = newChart(el);
     const c = color(slot);
@@ -649,11 +759,15 @@
   function pageSystem(main) {
     const cores = Array.from({ length: Math.min(8, S.meta.cores) }, (_, i) => ({ key: `sys.cpu${i}`, label: `Cœur ${i + 1}` }));
     main.append(h('h2', null, 'Processeur'), h('div', { class: 'grid wide' },
+      byServiceCard({ title: 'Processeur par service', metric: 'cpu', unit: 'pct', totalKeys: ['sys.cpu'], scale: (v) => v / (S.meta.cores || 1),
+        sub: `Part de tout le processeur (${S.meta.cores} cœurs) ; la hauteur totale est l'occupation de la Pi.` }),
       timeCard('Processeur', [{ key: 'sys.cpu', label: 'Processeur' }], { yMax: 100, sub: 'Moyenne des cœurs, avec le minimum et le maximum de chaque intervalle' }),
       timeCard('Par cœur', cores, { yMax: 100 }),
       timeCard('Charge', [{ key: 'sys.load1', label: 'Charge (1 min)' }], { sub: `Processus prêts ou en attente ; ${S.meta.cores} = tous les cœurs occupés` }),
       timeCard('Attente disque', [{ key: 'sys.iowait', label: 'Attente disque' }], { sub: 'Temps où le processeur attend les disques' })));
     main.append(h('h2', null, 'Mémoire'), h('div', { class: 'grid wide' },
+      byServiceCard({ title: 'Mémoire par service', metric: 'mem', unit: 'bytes', totalKeys: ['sys.mem'],
+        sub: `Mémoire utilisée (sans le cache) sur ${fmt('bytes', S.meta.mem_total)} ; chaque service compte ce qu'il occupe sans pouvoir le rendre.` }),
       timeCard('Mémoire', [{ key: 'sys.mem', label: 'Utilisée' }, { key: 'sys.cache', label: 'Cache' }], { yMax: S.meta.mem_total || undefined, sub: `${fmt('bytes', S.meta.mem_total)} au total ; le cache se libère à la demande` }),
       timeCard('Swap', [{ key: 'sys.swap', label: 'Swap' }], { yMax: S.meta.swap_total || undefined, sub: `${fmt('bytes', S.meta.swap_total)} au total (zram, en mémoire compressée)` })));
     main.append(h('h2', null, 'Température et alimentation'), h('div', { class: 'grid wide' },
@@ -686,6 +800,14 @@
   }
 
   function pageDisks(main) {
+    const all = (m) => S.meta.disks.map((d) => `disk.${d.name}.${m}`);
+    const ntfs = S.meta.services.find((s) => s.unit.endsWith('.mount'));
+    const note = ntfs ? ` Un disque NTFS est lu et écrit par son pilote : ce qu'il fait pour les autres services compte dans « ${ntfs.label} ».` : '';
+    main.append(h('h2', null, 'Tous les disques, par service'), h('div', { class: 'grid wide' },
+      byServiceCard({ title: 'Lectures par service', metric: 'read', unit: 'rate', totalKeys: all('read'),
+        sub: `Lectures de tous les disques ensemble.${note}` }),
+      byServiceCard({ title: 'Écritures par service', metric: 'write', unit: 'rate', totalKeys: all('write'),
+        sub: `Écritures de tous les disques ensemble (sur la carte SD, elles l'usent).${note}` })));
     for (const d of S.meta.disks) {
       const k = `disk.${d.name}`;
       const v = S.now.values;
@@ -801,7 +923,7 @@
     const cards = [
       timeCard('En marche', [{ key: k('up'), label: 'En marche' }], { step: true, yMax: 1, band: false, size: 'short', full: true }),
       timeCard('Processeur', [{ key: k('cpu'), label: 'Processeur' }], { sub: "En % d'un cœur (100 % = un cœur entier)" }),
-      timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire de travail, sans le cache de fichiers' }),
+      timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire que le service occupe sans pouvoir la rendre (sans le cache de fichiers)' }),
       timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { sub: 'Lectures et écritures faites par le service lui-même' }),
     ];
     // One chart per unit: never two scales on one axis.

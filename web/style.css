@@ -92,7 +92,7 @@ nav a[aria-current="page"] { color: var(--ink); background: var(--wash); font-we
 }
 .ranges { display: inline-flex; padding: 2px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--ring); }
 .ranges button {
-  font: inherit; font-size: 13px; color: var(--ink-2); background: none; border: 0;
+  font: inherit; font-size: 13px; color: var(--ink-2); background: none; border: 0; box-shadow: none;
   padding: 5px 12px; border-radius: 8px; cursor: pointer;
 }
 .ranges button:hover { background: var(--wash); }

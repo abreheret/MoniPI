@@ -8,8 +8,10 @@ pub const ROOT: &str = "/sys/fs/cgroup";
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CgStats {
     pub cpu_usec: u64,
-    /// Working set, as `docker stats` shows it: `memory.current` minus the inactive file cache.
-    /// `None` when the kernel does not account memory (Raspberry Pi OS without `cgroup_enable=memory`).
+    /// Memory the service holds and cannot give back: anonymous memory plus kernel memory charged to it
+    /// (`memory.stat` anon + kernel). The file cache is left out, as the system's "used" figure leaves it out:
+    /// the services then add up to less than the Pi's used memory. `None` when the kernel does not account
+    /// memory (Raspberry Pi OS without `cgroup_enable=memory`).
     pub mem: Option<u64>,
     /// Bytes read from and written to block devices.
     pub read: u64,
@@ -30,18 +32,18 @@ pub fn docker_scope(id: &str) -> PathBuf {
 pub fn read(dir: &Path) -> Option<CgStats> {
     let cpu = std::fs::read_to_string(dir.join("cpu.stat")).ok()?;
     let cpu_usec = parse_kv(&cpu, "usage_usec")?;
-    let mem = std::fs::read_to_string(dir.join("memory.current"))
-        .ok()
-        .and_then(|t| t.trim().parse::<u64>().ok())
-        .map(|current| {
-            let inactive = std::fs::read_to_string(dir.join("memory.stat"))
-                .ok()
-                .and_then(|t| parse_kv(&t, "inactive_file"))
-                .unwrap_or(0);
-            current.saturating_sub(inactive)
-        });
+    let mem = std::fs::read_to_string(dir.join("memory.stat")).ok().and_then(|t| held_memory(&t));
     let (read, written) = std::fs::read_to_string(dir.join("io.stat")).map(|t| parse_io_stat(&t)).unwrap_or((0, 0));
     Some(CgStats { cpu_usec, mem, read, written })
+}
+
+/// anon + kernel from `memory.stat`; older kernels without the `kernel` line: its main parts.
+pub fn held_memory(stat: &str) -> Option<u64> {
+    let anon = parse_kv(stat, "anon")?;
+    let kernel = parse_kv(stat, "kernel").unwrap_or_else(|| {
+        ["slab_unreclaimable", "kernel_stack", "pagetables", "percpu"].iter().filter_map(|k| parse_kv(stat, k)).sum()
+    });
+    Some(anon + kernel)
 }
 
 /// First process of a cgroup (to reach its network namespace through `/proc/<pid>/net/dev`).
@@ -98,10 +100,12 @@ mod tests {
         std::fs::write(d.path().join("cpu.stat"), "usage_usec 500\n").unwrap();
         assert_eq!(read(d.path()), Some(CgStats { cpu_usec: 500, mem: None, read: 0, written: 0 }));
         std::fs::write(d.path().join("memory.current"), "1000\n").unwrap();
-        std::fs::write(d.path().join("memory.stat"), "anon 600\ninactive_file 300\n").unwrap();
+        std::fs::write(d.path().join("memory.stat"), "anon 600\nfile 300\nkernel 100\ninactive_file 300\n").unwrap();
         std::fs::write(d.path().join("io.stat"), "8:0 rbytes=10 wbytes=20\n").unwrap();
         std::fs::write(d.path().join("cgroup.procs"), "1488\n1500\n").unwrap();
         assert_eq!(read(d.path()), Some(CgStats { cpu_usec: 500, mem: Some(700), read: 10, written: 20 }));
+        assert_eq!(held_memory("anon 600\nslab_unreclaimable 50\nkernel_stack 20\npagetables 10\n"), Some(680));
+        assert_eq!(held_memory("file 5\n"), None);
         assert_eq!(first_pid(d.path()), Some(1488));
     }
 }

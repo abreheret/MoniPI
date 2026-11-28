@@ -17,7 +17,7 @@
 //! | `disk.<name>.busy` | % of the time with I/O in flight |
 //! | `svc.<name>.up` | 1 when the unit is active and all its containers run |
 //! | `svc.<name>.cpu` | % of one core (100 = one core fully used) |
-//! | `svc.<name>.mem` | bytes (working set) |
+//! | `svc.<name>.mem` | bytes held: anonymous + kernel memory, without the file cache |
 //! | `svc.<name>.read`, `.write` | bytes/s of block I/O done by the service itself |
 //! | `svc.<name>.rx`, `.tx` | bytes/s, only for containers with their own network (VPN tunnel when there is one) |
 

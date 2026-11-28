@@ -65,7 +65,7 @@ Toutes les 10 secondes :
 | Système | CPU (total et par cœur), attente disque, charge, mémoire, cache, swap, température, fréquence, sous-tension |
 | Réseau | octets/s reçus et envoyés, par interface |
 | Disques | monté ou non, place utilisée et libre, lectures et écritures en octets/s, temps occupé |
-| Services | en marche ou non, CPU (% d'un cœur), mémoire, lectures et écritures disque, et trafic réseau des conteneurs qui ont leur propre réseau (pour un conteneur VPN : le trafic du tunnel) |
+| Services | en marche ou non, CPU (% d'un cœur), mémoire occupée (sans le cache de fichiers), lectures et écritures disque, et trafic réseau des conteneurs qui ont leur propre réseau (pour un conteneur VPN : le trafic du tunnel) |
 | Applications | lectures et transcodages Plex, et ce que chacun regarde (son API) ; débits de qBittorrent ; le tunnel VPN, son adresse publique et son pays, ses reconnexions (journal du conteneur VPN) ; vérifications HTTP une fois par minute (répond ou non, temps de réponse) ; âge d'un fichier (le témoin d'une sauvegarde) |
 | Événements | démarrages de la Pi, services qui démarrent, s'arrêtent ou sont relancés par systemd, conteneurs lancés ou arrêtés, disques montés ou disparus |
 
