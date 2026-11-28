@@ -1,0 +1,198 @@
+//! The web page and its JSON API. Read only, no login (phase 2): it shows what the collector measured.
+
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::json;
+use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+use crate::config::Config;
+use crate::live::{Live, BYE};
+use crate::store::Store;
+use crate::{query, sys, Result, VERSION};
+
+const INDEX: &str = include_str!("../web/index.html");
+const APP_JS: &str = include_str!("../web/app.js");
+const STYLE: &str = include_str!("../web/style.css");
+const FAVICON: &str = include_str!("../web/favicon.svg");
+/// Apache ECharts, minified and gzipped (web/vendor, see its license file there).
+const ECHARTS_GZ: &[u8] = include_bytes!("../web/vendor/echarts.min.js.gz");
+
+#[derive(Clone)]
+struct App {
+    cfg: Arc<Config>,
+    live: Arc<Live>,
+    started: i64,
+}
+
+/// Serves until `stop` completes; then gives open connections 3 seconds to finish.
+pub async fn serve(cfg: Arc<Config>, live: Arc<Live>, started: i64, stop: impl Future<Output = ()> + Send + 'static) -> Result<()> {
+    let listen = cfg.listen.clone();
+    let app = Router::new()
+        .route("/", get(index))
+        .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
+        .route("/style.css", get(|| async { asset("text/css; charset=utf-8", STYLE) }))
+        .route("/favicon.svg", get(|| async { asset("image/svg+xml", FAVICON) }))
+        .route("/echarts.min.js", get(echarts))
+        .route("/api/meta", get(meta))
+        .route("/api/now", get(now))
+        .route("/api/series", get(series))
+        .route("/api/events", get(events))
+        .route("/api/live", get(live_stream))
+        .with_state(App { cfg, live, started });
+    let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
+    eprintln!("web page on http://{listen}/");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = rx.await;
+    });
+    tokio::select! {
+        r = server => r?,
+        _ = async {
+            stop.await;
+            let _ = tx.send(());
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        } => {}
+    }
+    Ok(())
+}
+
+fn asset(kind: &'static str, body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+}
+
+async fn index() -> Response {
+    let body = INDEX.replace("__VERSION__", VERSION);
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+}
+
+async fn echarts() -> Response {
+    let mut r = ECHARTS_GZ.into_response();
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"));
+    h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
+    r
+}
+
+fn error(code: StatusCode, msg: impl ToString) -> Response {
+    (code, msg.to_string()).into_response()
+}
+
+/// Runs a database read on the blocking pool, with a read-only connection.
+async fn with_db<T: Send + 'static>(app: &App, f: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static) -> Result<T> {
+    let path = app.cfg.db_path.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = Store::open_read_only(&path)?;
+        f(&conn)
+    })
+    .await
+    .map_err(|e| format!("database task: {e}"))?
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+async fn meta(State(app): State<App>) -> Response {
+    let first = with_db(&app, query::first_ts).await.unwrap_or(None);
+    let mem = std::fs::read_to_string("/proc/meminfo").map(|t| sys::parse_meminfo(&t)).unwrap_or_default();
+    let stat = std::fs::read_to_string("/proc/stat").map(|t| sys::parse_stat(&t)).unwrap_or_default();
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
+    let cfg = &app.cfg;
+    Json(json!({
+        "version": VERSION,
+        "host": host,
+        "interval": cfg.interval_secs,
+        "live_hours": cfg.live_hours,
+        "started": app.started,
+        "boot": stat.btime,
+        "first": first,
+        "now": unix_now(),
+        "cores": stat.cores.len(),
+        "mem_total": mem.total,
+        "swap_total": mem.swap_total,
+        "interfaces": cfg.interfaces,
+        "disks": cfg.disks.iter().map(|d| json!({
+            "name": d.name, "label": d.label.as_deref().unwrap_or(&d.name), "mount": d.mount,
+        })).collect::<Vec<_>>(),
+        "services": cfg.services.iter().map(|s| json!({
+            "name": s.name, "label": s.label.as_deref().unwrap_or(&s.name), "unit": s.unit,
+            "containers": s.containers, "on_demand": s.on_demand,
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+async fn now(State(app): State<App>) -> Response {
+    Json(app.live.latest_json()).into_response()
+}
+
+#[derive(Deserialize)]
+struct SeriesQ {
+    keys: String,
+    from: Option<i64>,
+    to: Option<i64>,
+    points: Option<i64>,
+    step: Option<i64>,
+}
+
+async fn series(State(app): State<App>, Query(q): Query<SeriesQ>) -> Response {
+    let keys: Vec<String> = q.keys.split(',').filter(|k| !k.is_empty()).map(str::to_string).collect();
+    if keys.is_empty() || keys.len() > 64 || keys.iter().any(|k| k.len() > 100) {
+        return error(StatusCode::BAD_REQUEST, "keys: 1 to 64 metric names, comma separated");
+    }
+    let to = q.to.unwrap_or_else(unix_now);
+    let from = q.from.unwrap_or(to - 3600);
+    if from >= to || to - from > 100 * 366 * 86400 {
+        return error(StatusCode::BAD_REQUEST, "from must be before to");
+    }
+    let interval = app.cfg.interval_secs as i64;
+    let step = match q.step {
+        Some(s) if s >= interval => s,
+        _ => query::choose_step(to - from, q.points.unwrap_or(800).clamp(10, 5000), interval),
+    };
+    let live = app.live.clone();
+    match with_db(&app, move |c| query::series(c, &live, &keys, from, to, step, interval)).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct EventsQ {
+    from: Option<i64>,
+    to: Option<i64>,
+    subjects: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn events(State(app): State<App>, Query(q): Query<EventsQ>) -> Response {
+    let to = q.to.unwrap_or_else(|| unix_now() + 60);
+    let from = q.from.unwrap_or(0);
+    let subjects: Vec<String> =
+        q.subjects.unwrap_or_default().split(',').filter(|s| !s.is_empty()).take(64).map(str::to_string).collect();
+    let limit = q.limit.unwrap_or(200).clamp(1, 5000);
+    match with_db(&app, move |c| query::events(c, from, to, &subjects, limit)).await {
+        Ok(out) => Json(out).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Server-sent events: one `sample` message per sample (values and new events).
+async fn live_stream(State(app): State<App>) -> Sse<impl Stream<Item = std::result::Result<SseEvent, Infallible>>> {
+    let stream = BroadcastStream::new(app.live.tx.subscribe())
+        .filter_map(|m| m.ok())
+        .take_while(|m| &**m != BYE)
+        .map(|m| Ok(SseEvent::default().event("sample").data(&*m)));
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+}

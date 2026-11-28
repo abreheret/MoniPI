@@ -13,6 +13,14 @@ never hold a secret, since it may become public.
   forever), keyed by `(ts, series)` so that minutes append, and written `write_every_minutes` (5) at a time: do
   not change the key order or write every minute (measured: 32 KiB/min of SD writes when writing each minute).
 - `src/status.rs`: terminal output of `status` and `check`.
+- `src/live.rs`: shared with the web server: last `live_hours` of samples in memory, latest sample, broadcast
+  of each sample (server-sent events). `written_until` tells which minutes are only in memory.
+- `src/query.rs`: `/api/series` reads: picks the bucket step, then merges d1 -> h1 -> m1 -> memory, each for
+  the part of the range it covers, weighted by how many samples a point stands for.
+- `src/web.rs`: axum on a single-thread tokio runtime (main thread); the collector runs in its own thread.
+- `web/`: the page (plain HTML/CSS/JS, no build step), embedded with `include_str!`; ECharts gzipped in
+  `web/vendor`. Colors are the validated palette of the data-viz method (light and dark both chosen);
+  text never takes a series color; status = icon + label. Check `node --check web/app.js` after edits.
 
 ## Rules
 
@@ -44,9 +52,8 @@ After a change of `deploy/monipi.service` or the Pi's `config.toml`, copy them i
 
 ## Roadmap
 
-1. Collector + SQLite + systemd unit (done).
-2. Web page, read only, open on the LAN, port 8090: axum on one thread, ECharts bundled in the binary, the last
-   6 h of 10 s samples kept in memory for live charts.
+1. Collector + SQLite + systemd unit (done). Measured: 0.12 % of one core, ~6 MB RSS, ~20 MB/day of SD writes.
+2. Web page, read only, open on the LAN, port 8090 (done).
 3. Start/stop/restart from the page, behind a login; the polkit rule (PiConfig) allows only a fixed list of units.
 4. Application metrics: Plex sessions (https://192.168.1.49:32400, no token needed on the LAN), qBittorrent API
    (no login from the Pi), VPN state, JukePI/PhotoPI health, backups, fan, USB disconnects.

@@ -1,10 +1,13 @@
-//! SQLite storage: one-minute points (mean, low, high) kept `keep_minutes_days` days, hourly points forever,
-//! and events.
+//! SQLite storage: one-minute points (mean, low, high) kept `keep_minutes_days` days, hourly and daily points
+//! forever, and events.
 //!
 //! Points are keyed by (ts, series): minutes are appended at the end of the table, so a write touches a few
 //! pages, not one page per series. Complete minutes also wait in memory and are written `write_every`
 //! at a time, in one transaction: a page is then written once full instead of being rewritten every minute.
 //! Both spare the SD card. A clean stop writes everything; a crash loses at most those minutes.
+//!
+//! Daily points (UTC days) are keyed by (series, ts) instead: they are written once a day, and a chart of
+//! one metric over years then reads only that metric's rows. Events are written at once (they are rare).
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::collections::{BTreeMap, HashMap};
@@ -23,6 +26,9 @@ CREATE TABLE IF NOT EXISTS m1 (
 CREATE TABLE IF NOT EXISTS h1 (
     ts INTEGER NOT NULL, series INTEGER NOT NULL, mean REAL NOT NULL, lo REAL NOT NULL, hi REAL NOT NULL,
     PRIMARY KEY (ts, series)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d1 (
+    series INTEGER NOT NULL, ts INTEGER NOT NULL, mean REAL NOT NULL, lo REAL NOT NULL, hi REAL NOT NULL,
+    PRIMARY KEY (series, ts)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
@@ -110,8 +116,33 @@ impl Store {
         result
     }
 
-    pub fn add_events(&mut self, events: Vec<Event>) {
+    /// Writes events at once (on failure they wait for the next write).
+    pub fn add_events(&mut self, events: Vec<Event>) -> Result<()> {
+        if events.is_empty() && self.events.is_empty() {
+            return Ok(());
+        }
         self.events.extend(events);
+        let events = std::mem::take(&mut self.events);
+        let written = (|| -> Result<()> {
+            let tx = self.conn.transaction()?;
+            {
+                let mut se = tx.prepare_cached("INSERT INTO events (ts, kind, subject, detail) VALUES (?1, ?2, ?3, ?4)")?;
+                for e in &events {
+                    se.execute(params![e.ts, e.kind, e.subject, e.detail])?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        if written.is_err() {
+            self.events = events;
+        }
+        written
+    }
+
+    /// One-minute points before this time are in the database; `i64::MAX` when nothing waits.
+    pub fn written_until(&self) -> i64 {
+        self.pending.keys().next().copied().unwrap_or(i64::MAX)
     }
 
     /// Writes everything waiting, the current minute included (when stopping).
@@ -194,6 +225,29 @@ impl Store {
         )?;
         tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('h1_done', ?1)", [hour.to_string()])?;
         tx.execute("DELETE FROM m1 WHERE ts < ?1", [now - keep_days as i64 * 86_400])?;
+        // Daily points, from the hourly ones, for every complete UTC day not done yet.
+        let day = hour - hour.rem_euclid(86_400);
+        let from_day = match tx
+            .query_row("SELECT value FROM meta WHERE key = 'd1_done'", [], |r| r.get::<_, String>(0))
+            .optional()?
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            Some(v) => v,
+            None => {
+                let first: Option<i64> = tx.query_row("SELECT min(ts) FROM h1", [], |r| r.get(0))?;
+                first.map_or(day, |t| t - t.rem_euclid(86_400))
+            }
+        };
+        if from_day < day {
+            tx.execute(
+                "INSERT INTO d1 (series, ts, mean, lo, hi)
+                 SELECT series, ts - ts % 86400 AS d, avg(mean), min(lo), max(hi) FROM h1
+                 WHERE ts >= ?1 AND ts < ?2 GROUP BY series, d
+                 ON CONFLICT (series, ts) DO UPDATE SET mean = excluded.mean, lo = excluded.lo, hi = excluded.hi",
+                params![from_day, day],
+            )?;
+            tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('d1_done', ?1)", [day.to_string()])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -226,7 +280,7 @@ mod tests {
         for i in 0..12 {
             st.add(t0 + i * 10, &[s("sys.cpu", i as f64), s("sys.temp", 50.0)]).unwrap();
         }
-        st.add_events(vec![Event::new(t0, "monipi", "monipi", "started")]);
+        st.add_events(vec![Event::new(t0, "monipi", "monipi", "started")]).unwrap();
         // The first sample of the next hour writes the last minute.
         st.add(t0 + 3600, &[s("sys.cpu", 100.0)]).unwrap();
         st.rollup(t0 + 3600, 90).unwrap();
@@ -258,6 +312,14 @@ mod tests {
         assert_eq!(left, 0);
         let hours: i64 = conn.query_row("SELECT count(*) FROM h1", [], |r| r.get(0)).unwrap();
         assert!(hours >= 2);
+        // The first UTC day is complete: one daily point per series.
+        let (days, mean): (i64, f64) = conn
+            .query_row("SELECT count(*), max(mean) FROM d1 JOIN series ON id = series WHERE key = 'sys.cpu'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(days, 1);
+        assert!(mean > 0.0);
     }
 
     #[test]

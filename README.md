@@ -1,12 +1,35 @@
 # MoniPI
 
 Lightweight monitor for a Raspberry Pi home server: system and per-service statistics (CPU, memory, disk and
-network I/O, states), stored with a long history in SQLite. Written in Rust, it uses about 4 MB of RAM.
+network I/O, states), stored with a long history in SQLite, shown on a web page with live charts. Written in
+Rust, it uses about 6 MB of RAM.
 
 [Version française](README.fr.md)
 
-**Status**: the collector works (phase 1). The web page with charts (phase 2), starting and stopping services
-from that page (phase 3) and application metrics such as Plex sessions or torrent speeds (phase 4) come next.
+**Status**: the collector (phase 1) and the read-only web page (phase 2) work. Starting and stopping services
+from the page (phase 3) and application metrics such as Plex sessions or torrent speeds (phase 4) come next.
+
+## The web page
+
+`http://<pi>:8090/`, open to the local network, read only, no login. Pages:
+
+- **Overview**: CPU, memory, temperature, network and uptime tiles, alerts (a service down, a disk gone,
+  under-voltage, heat, a nearly full disk), disks, one card per service, last events. Updated live.
+- **System**: CPU (total with its min-max band, per core), load, I/O wait, memory, swap, temperature,
+  frequency, under-voltage, and a year of daily CPU and temperature as calendars.
+- **Disks**: space (with a projection of when the disk is full), reads and writes, busy time, mounted or not.
+- **Network**: throughput per interface and per container network (the VPN tunnel), volume per hour, day or
+  week.
+- **Services**: average and peak CPU and memory per service on the period, time up, a page per service.
+- **Events**: every event of the period, filtered by type.
+
+The period (1 h to all the history) applies to every chart. Up to 6 hours, charts show the 10 s samples and
+follow each new one; longer periods read the one-minute, hourly or daily points. Every chart has a table of
+its values. Light and dark themes follow the system. Charts use [Apache ECharts](https://echarts.apache.org),
+bundled in the binary (`web/vendor`).
+
+The JSON API behind it: `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (or `&step=`),
+`/api/events?from=&to=&subjects=&limit=`, and `/api/live` (server-sent events, one per sample).
 
 ## What it measures
 
@@ -26,16 +49,20 @@ launcher, its programs live in the containers' cgroups. The exact metric keys an
 
 ## How it stores data
 
+- The last 6 hours of 10 s samples stay in memory (`live_hours`), for live charts.
 - Samples are summed up per minute in memory: one point per metric and minute (mean, low, high). Complete
   minutes are written 5 at a time (`write_every_minutes`), in one transaction. A clean stop writes everything; a
   crash loses at most those minutes.
-- One-minute points are kept 90 days (`keep_minutes_days`), hourly points forever.
+- One-minute points are kept 90 days (`keep_minutes_days`), hourly and daily points forever.
 - Points are keyed by (time, metric), so minutes are appended at the end of the table. With the batching, a
   database page is written once full instead of being rewritten every minute: this spares an SD card.
 - The database lives on the SD card (`/var/lib/monipi`), on purpose: the monitor must keep working when a USB
   disk drops, to show it.
 
 ## What it costs
+
+Measured on a Raspberry Pi 4 with 12 services: 0.12 % of one core, about 6 MB of RAM, about 20 MB a day
+written to the SD card (the Pi writes about 700 MB a day there anyway).
 
 MoniPI reads `/proc`, `/sys` and the cgroup files, which is cheap. Two sources are not, on a Raspberry Pi 4:
 
@@ -66,7 +93,7 @@ Without it, MoniPI records everything except the services' memory.
 ```bash
 monipi check     # checks the configuration and prints one sample, writes nothing
 monipi status    # database size, the last minute of every metric, the last events
-monipi run       # what the service runs
+monipi run       # what the service runs: measures and serves the web page
 ```
 
 `--config FILE` (or `MONIPI_CONFIG`) chooses another configuration file.

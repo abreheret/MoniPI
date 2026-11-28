@@ -9,80 +9,103 @@ keep_minutes_days = 90
 # Complete minutes kept in memory, then written together: fewer writes on the SD card. A crash loses at most
 # that many minutes, a clean stop nothing.
 write_every_minutes = 5
+# Web page: read only, no login, open to the local network. "" turns it off.
+listen = "0.0.0.0:8090"
+# Hours of 10 s samples kept in memory for live charts (about 1.6 MB for 6 hours of 100 metrics).
+live_hours = 6
 # Docker Engine API, to find the containers of a service (read only).
 docker_socket = "/run/docker.sock"
 
 # Network interfaces of the Pi.
 interfaces = ["eth0"]
 
-# Disks: a short name (used in metric keys and in the web page) and the mount point.
+# Disks: a short name (used in metric keys), the name shown on the web page, and the mount point.
 # While a disk is not mounted, only "mounted = 0" is recorded.
 [[disk]]
 name = "sd"
+label = "Carte SD"
 mount = "/"
 
 [[disk]]
 name = "wd"
+label = "Disque WD (films)"
 mount = "/mnt/usb"
 
 [[disk]]
 name = "ssd"
+label = "SSD (musique, photos)"
 mount = "/mnt/music"
 
-# Services: a short name, the systemd unit (its state and its processes), and the Docker containers it
-# runs. A docker compose unit is only a launcher: the programs live in the containers.
+# Services: a short name (used in metric keys), the name shown on the web page, the systemd unit (its state
+# and its processes), and the Docker containers it runs. A docker compose unit is only a launcher: the
+# programs live in the containers.
+# on_demand = true: the service runs now and then (timer, path unit), so "stopped" is not an alert.
 [[service]]
 name = "plex"
+label = "Plex"
 unit = "plex.service"
 containers = ["plex"]
 
 [[service]]
 name = "qbittorrent"
+label = "qBittorrent"
 unit = "qbittorrent.service"
 containers = ["qbittorrent"]
 
 # Same unit as qBittorrent, other container. Its network traffic is the VPN tunnel, so the torrents'.
 [[service]]
 name = "vpn"
+label = "VPN (gluetun)"
 unit = "qbittorrent.service"
 containers = ["gluetun"]
 
 [[service]]
 name = "jukepi"
+label = "JukePI"
 unit = "music-server.service"
 
 [[service]]
 name = "photopi"
+label = "PhotoPI"
 unit = "photopi.service"
 
 [[service]]
 name = "watch-downloads"
+label = "Tri des vidéos"
 unit = "watch-downloads.service"
 
 # Started by jukepi-torrent-albums.path and .timer: "up" means "importing right now".
 [[service]]
 name = "import-albums"
+label = "Import des albums"
 unit = "jukepi-torrent-albums.service"
+on_demand = true
 
 # Started by pi-backup.timer at night: "up" means "backing up right now".
 [[service]]
 name = "backup"
+label = "Sauvegarde nocturne"
 unit = "pi-backup.service"
+on_demand = true
 
 [[service]]
 name = "fan"
+label = "Ventilateur"
 unit = "fan-control.service"
 
 # The NTFS driver of the music SSD (ntfs-3g runs in user space): the SSD's reads and writes are done by
 # this process, not by JukePI or PhotoPI.
 [[service]]
 name = "ntfs-3g"
+label = "Pilote NTFS du SSD"
 unit = "mnt-music.mount"
 
 [[service]]
 name = "docker"
+label = "Docker"
 unit = "docker.service"
 
 [[service]]
 name = "monipi"
+label = "MoniPI"
 unit = "monipi.service"

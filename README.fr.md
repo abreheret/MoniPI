@@ -1,14 +1,38 @@
 # MoniPI
 
 Moniteur léger pour une Raspberry Pi qui sert de serveur à la maison : statistiques du système et de chaque
-service (CPU, mémoire, disque, réseau, états), gardées longtemps dans une base SQLite. Écrit en Rust, il
-utilise environ 4 Mo de RAM.
+service (CPU, mémoire, disque, réseau, états), gardées longtemps dans une base SQLite et affichées sur une page
+web avec des graphiques en direct. Écrit en Rust, il utilise environ 6 Mo de RAM.
 
 [English version](README.md)
 
-**Où en est le projet** : le collecteur fonctionne (phase 1). Viendront ensuite la page web avec ses graphiques
-(phase 2), le démarrage et l'arrêt des services depuis cette page (phase 3), puis les mesures des applications,
-comme les lectures Plex ou les débits des torrents (phase 4).
+**Où en est le projet** : le collecteur (phase 1) et la page web en lecture seule (phase 2) fonctionnent.
+Viendront ensuite le démarrage et l'arrêt des services depuis la page (phase 3), puis les mesures des
+applications, comme les lectures Plex ou les débits des torrents (phase 4).
+
+## La page web
+
+`http://<pi>:8090/`, ouverte sur le réseau local, en lecture seule, sans mot de passe. Les pages :
+
+- **Vue d'ensemble** : processeur, mémoire, température, réseau, durée depuis le démarrage, alertes (service
+  arrêté, disque disparu, sous-tension, chaleur, disque presque plein), disques, une carte par service, derniers
+  événements. Mise à jour en direct.
+- **Système** : processeur (total avec sa bande mini-maxi, par cœur), charge, attente disque, mémoire, swap,
+  température, fréquence, sous-tension, et une année de moyennes par jour en calendrier.
+- **Disques** : place utilisée (avec une projection de la date où le disque sera plein), lectures et écritures,
+  temps occupé, monté ou non.
+- **Réseau** : débit par interface et par réseau de conteneur (le tunnel VPN), volume par heure, jour ou semaine.
+- **Services** : CPU et mémoire moyens et maximum de chaque service sur la période, temps en marche, une page
+  par service.
+- **Événements** : tous les événements de la période, filtrables par type.
+
+La période choisie (de 1 h à tout l'historique) s'applique à tous les graphiques. Jusqu'à 6 heures, ils montrent
+les mesures toutes les 10 s et suivent chaque nouvelle mesure ; au-delà, ils lisent les points à la minute, à
+l'heure ou au jour. Chaque graphique a un tableau de ses valeurs. Les thèmes clair et sombre suivent le système.
+Les graphiques utilisent [Apache ECharts](https://echarts.apache.org), intégré au binaire (`web/vendor`).
+
+L'API JSON derrière : `/api/meta`, `/api/now`, `/api/series?keys=a,b&from=&to=&points=` (ou `&step=`),
+`/api/events?from=&to=&subjects=&limit=`, et `/api/live` (server-sent events, un par mesure).
 
 ## Ce qu'il mesure
 
@@ -28,16 +52,20 @@ de leurs unités est en tête de [`src/collector.rs`](src/collector.rs).
 
 ## Comment il garde les données
 
+- Les 6 dernières heures de mesures toutes les 10 s restent en mémoire (`live_hours`), pour le direct.
 - Les mesures sont résumées par minute en mémoire : un point par mesure et par minute (moyenne, mini, maxi). Les
   minutes terminées sont écrites 5 par 5 (`write_every_minutes`), en une seule transaction. Un arrêt normal écrit
   tout ; un plantage perd au plus ces minutes-là.
-- Les points à la minute sont gardés 90 jours (`keep_minutes_days`), les points à l'heure pour toujours.
+- Les points à la minute sont gardés 90 jours (`keep_minutes_days`), les points à l'heure et au jour pour toujours.
 - Les points sont rangés par (heure, mesure) : les minutes s'ajoutent en fin de table. Avec l'écriture groupée,
   une page de la base est écrite une fois pleine, au lieu d'être réécrite chaque minute : la carte SD est ménagée.
 - La base est sur la carte SD (`/var/lib/monipi`), exprès : le moniteur doit continuer à tourner quand un disque
   USB décroche, pour le montrer.
 
 ## Ce qu'il coûte
+
+Mesuré sur une Raspberry Pi 4 avec 12 services : 0,12 % d'un cœur, environ 6 Mo de RAM, environ 20 Mo écrits
+par jour sur la carte SD (la Pi y écrit déjà environ 700 Mo par jour).
 
 MoniPI lit `/proc`, `/sys` et les fichiers des cgroups, ce qui ne coûte presque rien. Deux sources coûtent
 cher sur une Raspberry Pi 4 :
@@ -69,7 +97,7 @@ Sans lui, MoniPI enregistre tout sauf la mémoire des services.
 ```bash
 monipi check     # vérifie la configuration et affiche une mesure, n'écrit rien
 monipi status    # taille de la base, dernière minute de chaque mesure, derniers événements
-monipi run       # ce que lance le service
+monipi run       # ce que lance le service : mesure et sert la page web
 ```
 
 `--config FICHIER` (ou `MONIPI_CONFIG`) choisit un autre fichier de configuration.

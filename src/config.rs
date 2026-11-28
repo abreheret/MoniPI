@@ -22,6 +22,12 @@ pub struct Config {
     /// A crash loses at most that many minutes; a clean stop loses nothing.
     #[serde(default = "default_write_every_minutes")]
     pub write_every_minutes: u32,
+    /// Address of the web page (read only, no login). Empty: no web server.
+    #[serde(default = "default_listen")]
+    pub listen: String,
+    /// Hours of 10 s samples kept in memory, for live charts.
+    #[serde(default = "default_live_hours")]
+    pub live_hours: u32,
     /// Docker Engine API socket, used to find the containers of a service.
     #[serde(default = "default_docker_socket")]
     pub docker_socket: PathBuf,
@@ -41,6 +47,9 @@ pub struct Disk {
     pub name: String,
     /// Mount point. Nothing but `mounted = 0` is recorded while it is not mounted.
     pub mount: PathBuf,
+    /// Name shown on the web page (default: `name`).
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,12 +57,18 @@ pub struct Disk {
 pub struct Service {
     /// Short name, used in metric keys (`svc.<name>.cpu`).
     pub name: String,
+    /// Name shown on the web page (default: `name`).
+    #[serde(default)]
+    pub label: Option<String>,
     /// systemd unit: its state, and the processes of its cgroup.
     pub unit: String,
     /// Docker containers whose processes belong to this service. A `docker compose` unit is only a
     /// launcher: the programs it starts live in the containers' own cgroups.
     #[serde(default)]
     pub containers: Vec<String>,
+    /// Started on demand (by a timer, a path unit...): not running is normal, not an alert.
+    #[serde(default)]
+    pub on_demand: bool,
 }
 
 fn default_interval() -> u64 {
@@ -64,6 +79,12 @@ fn default_db_path() -> PathBuf {
 }
 fn default_keep_minutes_days() -> u32 {
     90
+}
+fn default_listen() -> String {
+    "0.0.0.0:8090".into()
+}
+fn default_live_hours() -> u32 {
+    6
 }
 fn default_write_every_minutes() -> u32 {
     5
@@ -94,6 +115,12 @@ impl Config {
         }
         if self.keep_minutes_days == 0 {
             return Err("keep_minutes_days must be at least 1".into());
+        }
+        if !(1..=24).contains(&self.live_hours) {
+            return Err("live_hours must be between 1 and 24".into());
+        }
+        if !self.listen.is_empty() && self.listen.parse::<std::net::SocketAddr>().is_err() {
+            return Err(format!("listen = {:?}: expected an address such as \"0.0.0.0:8090\"", self.listen).into());
         }
         if !(1..=60).contains(&self.write_every_minutes) {
             return Err("write_every_minutes must be between 1 and 60".into());
@@ -141,5 +168,7 @@ mod tests {
         assert!(Config::parse("[[disk]]\nname = \"Big Disk\"\nmount = \"/\"").is_err());
         assert!(Config::parse("[[service]]\nname = \"a\"\nunit = \"a.service\"\n[[service]]\nname = \"a\"\nunit = \"b.service\"").is_err());
         assert!(Config::parse("colour = \"blue\"").is_err());
+        assert!(Config::parse("listen = \"8090\"").is_err());
+        assert_eq!(Config::parse("").unwrap().listen, "0.0.0.0:8090");
     }
 }

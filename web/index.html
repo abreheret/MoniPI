@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoniPI</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=__VERSION__">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="logo" aria-hidden="true"></span>MoniPI <span id="host" class="host"></span></a>
+  <nav id="nav" aria-label="Pages">
+    <a href="#/" data-page="overview">Vue d'ensemble</a>
+    <a href="#/system" data-page="system">Système</a>
+    <a href="#/disks" data-page="disks">Disques</a>
+    <a href="#/network" data-page="network">Réseau</a>
+    <a href="#/services" data-page="services">Services</a>
+    <a href="#/events" data-page="events">Événements</a>
+  </nav>
+  <span id="conn" class="conn" role="status">Connexion…</span>
+</header>
+<div class="bar">
+  <div id="ranges" class="ranges" role="group" aria-label="Période affichée"></div>
+  <span id="updated" class="updated"></span>
+</div>
+<main id="main" tabindex="-1"></main>
+<footer class="foot">MoniPI <span id="version"></span> · graphiques <a href="https://echarts.apache.org">Apache ECharts</a></footer>
+<script src="/echarts.min.js"></script>
+<script src="/app.js?v=__VERSION__"></script>
+</body>
+</html>
