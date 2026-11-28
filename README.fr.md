@@ -16,12 +16,12 @@ ou les débits des torrents (phase 4).
 
 <table>
 <tr>
-<td><img src="docs/screenshots/system.png" alt="Page Système : processeur avec sa bande mini-maxi, par cœur, charge, attente disque, mémoire, swap"></td>
+<td><img src="docs/screenshots/system.png" alt="Page Système : processeur empilé par service, processeur avec sa bande mini-maxi, par cœur, charge, attente disque"></td>
 <td><img src="docs/screenshots/services.png" alt="Page Services : CPU et mémoire moyens par service, tableau avec temps en marche et mini-courbe"></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/service-qbittorrent.png" alt="Un service : en marche ou non, CPU, mémoire, disque, événements"></td>
-<td><img src="docs/screenshots/disks.png" alt="Page Disques : place utilisée, lectures et écritures, temps occupé"></td>
+<td><img src="docs/screenshots/disks.png" alt="Page Disques : lectures et écritures empilées par service, puis chaque disque"></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/network.png" alt="Page Réseau : débit et volume par interface et pour le tunnel VPN"></td>
@@ -29,8 +29,9 @@ ou les débits des torrents (phase 4).
 </tr>
 </table>
 
-*Captures faites avec une demi-heure d'historique (la gauche des graphiques est encore vide) ; le thème clair suit
-le système, ou `?theme=light` dans l'adresse.*
+*Captures faites après quatre heures d'historique, période « Tout ». La page Système commence par le processeur
+empilé par service, la page Disques par les lectures et écritures par service. Le thème clair suit le système, ou
+`?theme=light` dans l'adresse.*
 
 
 `http://<pi>:8090/`, ouverte sur le réseau local, en lecture seule, sans mot de passe. Les pages :

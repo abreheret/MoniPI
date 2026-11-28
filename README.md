@@ -15,12 +15,12 @@ work. Application metrics such as Plex sessions or torrent speeds (phase 4) come
 
 <table>
 <tr>
-<td><img src="docs/screenshots/system.png" alt="System page: CPU with its min-max band, per core, load, I/O wait, memory, swap"></td>
+<td><img src="docs/screenshots/system.png" alt="System page: CPU stacked per service, CPU with its min-max band, per core, load, I/O wait"></td>
 <td><img src="docs/screenshots/services.png" alt="Services page: average CPU and memory per service, table with time up and a CPU sparkline"></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/service-qbittorrent.png" alt="One service: up or not, CPU, memory, disk I/O, events"></td>
-<td><img src="docs/screenshots/disks.png" alt="Disks page: space used, reads and writes, busy time"></td>
+<td><img src="docs/screenshots/disks.png" alt="Disks page: reads and writes stacked per service, then each disk"></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/network.png" alt="Network page: throughput and volume per interface and for the VPN tunnel"></td>
@@ -28,8 +28,9 @@ work. Application metrics such as Plex sessions or torrent speeds (phase 4) come
 </tr>
 </table>
 
-*Screenshots taken with half an hour of history (the left of each chart is still empty); the light theme follows
-the system, or `?theme=light` in the address.*
+*Screenshots taken after four hours of history, period "Tout" (all of it). The System page opens with the CPU
+stacked per service, the Disks page with the reads and writes per service. The light theme follows the system,
+or `?theme=light` in the address.*
 
 
 `http://<pi>:8090/`, open to the local network, read only, no login. Pages:
