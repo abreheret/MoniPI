@@ -28,11 +28,12 @@ de leurs unités est en tête de [`src/collector.rs`](src/collector.rs).
 
 ## Comment il garde les données
 
-- Les mesures de la minute en cours restent en mémoire. Une fois par minute, MoniPI écrit un point par mesure
-  (moyenne, mini, maxi), en une seule transaction.
+- Les mesures sont résumées par minute en mémoire : un point par mesure et par minute (moyenne, mini, maxi). Les
+  minutes terminées sont écrites 5 par 5 (`write_every_minutes`), en une seule transaction. Un arrêt normal écrit
+  tout ; un plantage perd au plus ces minutes-là.
 - Les points à la minute sont gardés 90 jours (`keep_minutes_days`), les points à l'heure pour toujours.
-- Les points sont rangés par (heure, mesure) : chaque minute s'ajoute en fin de table, ce qui n'écrit que
-  quelques pages par minute et ménage la carte SD.
+- Les points sont rangés par (heure, mesure) : les minutes s'ajoutent en fin de table. Avec l'écriture groupée,
+  une page de la base est écrite une fois pleine, au lieu d'être réécrite chaque minute : la carte SD est ménagée.
 - La base est sur la carte SD (`/var/lib/monipi`), exprès : le moniteur doit continuer à tourner quand un disque
   USB décroche, pour le montrer.
 

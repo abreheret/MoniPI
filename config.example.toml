@@ -6,6 +6,9 @@ interval_secs = 10
 # SQLite database. One-minute points are kept keep_minutes_days days, hourly points forever.
 db_path = "/var/lib/monipi/monipi.db"
 keep_minutes_days = 90
+# Complete minutes kept in memory, then written together: fewer writes on the SD card. A crash loses at most
+# that many minutes, a clean stop nothing.
+write_every_minutes = 5
 # Docker Engine API, to find the containers of a service (read only).
 docker_socket = "/run/docker.sock"
 

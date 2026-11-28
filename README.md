@@ -26,11 +26,12 @@ launcher, its programs live in the containers' cgroups. The exact metric keys an
 
 ## How it stores data
 
-- The samples of the current minute stay in memory. Once a minute, MoniPI writes one point per metric (mean, low,
-  high) in one transaction.
+- Samples are summed up per minute in memory: one point per metric and minute (mean, low, high). Complete
+  minutes are written 5 at a time (`write_every_minutes`), in one transaction. A clean stop writes everything; a
+  crash loses at most those minutes.
 - One-minute points are kept 90 days (`keep_minutes_days`), hourly points forever.
-- Points are keyed by (time, metric), so each minute is appended at the end of the table: a few pages written
-  per minute, which spares an SD card.
+- Points are keyed by (time, metric), so minutes are appended at the end of the table. With the batching, a
+  database page is written once full instead of being rewritten every minute: this spares an SD card.
 - The database lives on the SD card (`/var/lib/monipi`), on purpose: the monitor must keep working when a USB
   disk drops, to show it.
 

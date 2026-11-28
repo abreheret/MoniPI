@@ -18,6 +18,10 @@ pub struct Config {
     /// How long one-minute points are kept, in days. Hourly points are kept forever.
     #[serde(default = "default_keep_minutes_days")]
     pub keep_minutes_days: u32,
+    /// Complete minutes kept in memory before they are written together (fewer writes on the SD card).
+    /// A crash loses at most that many minutes; a clean stop loses nothing.
+    #[serde(default = "default_write_every_minutes")]
+    pub write_every_minutes: u32,
     /// Docker Engine API socket, used to find the containers of a service.
     #[serde(default = "default_docker_socket")]
     pub docker_socket: PathBuf,
@@ -61,6 +65,9 @@ fn default_db_path() -> PathBuf {
 fn default_keep_minutes_days() -> u32 {
     90
 }
+fn default_write_every_minutes() -> u32 {
+    5
+}
 fn default_docker_socket() -> PathBuf {
     PathBuf::from("/run/docker.sock")
 }
@@ -87,6 +94,9 @@ impl Config {
         }
         if self.keep_minutes_days == 0 {
             return Err("keep_minutes_days must be at least 1".into());
+        }
+        if !(1..=60).contains(&self.write_every_minutes) {
+            return Err("write_every_minutes must be between 1 and 60".into());
         }
         check_names("disk", self.disks.iter().map(|d| d.name.as_str()))?;
         check_names("service", self.services.iter().map(|s| s.name.as_str()))?;

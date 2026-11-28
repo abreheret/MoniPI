@@ -1,12 +1,13 @@
 //! SQLite storage: one-minute points (mean, low, high) kept `keep_minutes_days` days, hourly points forever,
 //! and events.
 //!
-//! Points are keyed by (ts, series): each minute is appended at the end of the table, so one minute costs
-//! a few pages written, not one page per series. This spares the SD card. Samples of the current minute
-//! stay in memory and are written once per minute, in one transaction.
+//! Points are keyed by (ts, series): minutes are appended at the end of the table, so a write touches a few
+//! pages, not one page per series. Complete minutes also wait in memory and are written `write_every`
+//! at a time, in one transaction: a page is then written once full instead of being rewritten every minute.
+//! Both spare the SD card. A clean stop writes everything; a crash loses at most those minutes.
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::collector::Event;
@@ -39,13 +40,15 @@ struct Acc {
 pub struct Store {
     conn: Connection,
     ids: HashMap<String, i64>,
-    minute: Option<i64>,
-    acc: HashMap<i64, Acc>,
+    /// Minutes not written yet: minute -> series -> samples. The last one is the current minute.
+    pending: BTreeMap<i64, HashMap<i64, Acc>>,
     events: Vec<Event>,
+    /// Complete minutes kept in memory before they are written.
+    write_every: usize,
 }
 
 impl Store {
-    pub fn open(path: &Path) -> Result<Store> {
+    pub fn open(path: &Path, write_every_minutes: u32) -> Result<Store> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -61,7 +64,13 @@ impl Store {
                 ids.insert(k, id);
             }
         }
-        Ok(Store { conn, ids, minute: None, acc: HashMap::new(), events: Vec::new() })
+        Ok(Store {
+            conn,
+            ids,
+            pending: BTreeMap::new(),
+            events: Vec::new(),
+            write_every: write_every_minutes.max(1) as usize,
+        })
     }
 
     /// Read-only connection, for `monipi status` (and later the web pages).
@@ -82,20 +91,17 @@ impl Store {
         Ok(id)
     }
 
-    /// Adds the samples taken at `ts`. The first sample of a new minute writes the previous minute.
+    /// Adds the samples taken at `ts`. Once `write_every` complete minutes wait in memory, they are written.
     pub fn add(&mut self, ts: i64, samples: &[(String, f64)]) -> Result<()> {
         let minute = ts - ts.rem_euclid(60);
-        let mut result = Ok(());
-        if self.minute.is_some_and(|m| m != minute) {
-            result = self.flush();
-        }
-        self.minute = Some(minute);
+        let complete = self.pending.range(..minute).count();
+        let result = if complete >= self.write_every { self.write(Some(minute)) } else { Ok(()) };
         for (key, v) in samples {
             if !v.is_finite() {
                 continue;
             }
             let id = self.series_id(key)?;
-            let a = self.acc.entry(id).or_insert(Acc { sum: 0.0, n: 0, lo: *v, hi: *v });
+            let a = self.pending.entry(minute).or_default().entry(id).or_insert(Acc { sum: 0.0, n: 0, lo: *v, hi: *v });
             a.sum += v;
             a.n += 1;
             a.lo = a.lo.min(*v);
@@ -108,15 +114,25 @@ impl Store {
         self.events.extend(events);
     }
 
-    /// Writes the current minute (even incomplete) and the pending events. A minute written twice (MoniPI
-    /// restarted within the same minute) is merged with the first write.
+    /// Writes everything waiting, the current minute included (when stopping).
     pub fn flush(&mut self) -> Result<()> {
-        let acc = std::mem::take(&mut self.acc);
+        self.write(None)
+    }
+
+    /// Writes the minutes before `before` (all of them if `None`) and the pending events. A minute written
+    /// twice (MoniPI restarted within the same minute) is merged with the first write.
+    fn write(&mut self, before: Option<i64>) -> Result<()> {
+        let batch = match before {
+            Some(m) => {
+                let rest = self.pending.split_off(&m);
+                std::mem::replace(&mut self.pending, rest)
+            }
+            None => std::mem::take(&mut self.pending),
+        };
         let events = std::mem::take(&mut self.events);
-        if acc.is_empty() && events.is_empty() {
+        if batch.is_empty() && events.is_empty() {
             return Ok(());
         }
-        let minute = self.minute.unwrap_or(0);
         let written = (|| -> Result<()> {
             let tx = self.conn.transaction()?;
             {
@@ -125,10 +141,12 @@ impl Store {
                      ON CONFLICT (ts, series) DO UPDATE SET
                        mean = (mean + excluded.mean) / 2, lo = min(lo, excluded.lo), hi = max(hi, excluded.hi)",
                 )?;
-                let mut sorted: Vec<_> = acc.iter().collect();
-                sorted.sort_by_key(|(id, _)| **id);
-                for (id, a) in sorted {
-                    st.execute(params![minute, id, a.sum / a.n as f64, a.lo, a.hi])?;
+                for (minute, accs) in &batch {
+                    let mut sorted: Vec<_> = accs.iter().collect();
+                    sorted.sort_by_key(|(id, _)| **id);
+                    for (id, a) in sorted {
+                        st.execute(params![minute, id, a.sum / a.n as f64, a.lo, a.hi])?;
+                    }
                 }
                 let mut se = tx.prepare_cached("INSERT INTO events (ts, kind, subject, detail) VALUES (?1, ?2, ?3, ?4)")?;
                 for e in &events {
@@ -139,8 +157,10 @@ impl Store {
             Ok(())
         })();
         if written.is_err() {
-            // Points of that minute are lost; events are kept for the next attempt.
-            self.events = events;
+            // Those points are lost; events are kept for the next attempt.
+            let mut kept = events;
+            kept.append(&mut self.events);
+            self.events = kept;
         }
         written
     }
@@ -148,7 +168,9 @@ impl Store {
     /// Computes the hourly points of every complete hour not done yet, then drops the one-minute points
     /// older than `keep_days`. Cheap when there is nothing to do: call it after every sample.
     pub fn rollup(&mut self, now: i64, keep_days: u32) -> Result<()> {
-        let hour = now - now.rem_euclid(3600);
+        // Only hours whose minutes are all written: none of them may still wait in memory.
+        let written_until = self.pending.keys().next().map_or(now, |m| (*m).min(now));
+        let hour = written_until - written_until.rem_euclid(3600);
         let from = match self.meta("h1_done")?.and_then(|v| v.parse::<i64>().ok()) {
             Some(v) => v,
             None => {
@@ -198,7 +220,7 @@ mod tests {
     fn minutes_hours_and_retention() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/monipi.db");
-        let mut st = Store::open(&path).unwrap();
+        let mut st = Store::open(&path, 1).unwrap();
         let t0 = 1_800_001_234 - 1_800_001_234 % 3600; // an hour start
         // Two minutes of samples, every 10 s.
         for i in 0..12 {
@@ -239,16 +261,45 @@ mod tests {
     }
 
     #[test]
+    fn minutes_wait_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monipi.db");
+        let mut st = Store::open(&path, 5).unwrap();
+        let t0 = 1_800_001_234 - 1_800_001_234 % 3600;
+        let count = |path: &Path| -> i64 {
+            Store::open_read_only(path).unwrap().query_row("SELECT count(*) FROM m1", [], |r| r.get(0)).unwrap()
+        };
+        for m in 0..5 {
+            st.add(t0 + m * 60, &[s("x", m as f64)]).unwrap();
+        }
+        assert_eq!(count(&path), 0);
+        // The 6th minute starts: the 5 complete ones are written, the 6th waits.
+        st.add(t0 + 300, &[s("x", 5.0)]).unwrap();
+        assert_eq!(count(&path), 5);
+        // An hour is rolled up only once all its minutes are written.
+        st.add(t0 + 3600, &[s("x", 9.0)]).unwrap();
+        st.rollup(t0 + 3600, 90).unwrap();
+        let h1 = |path: &Path| -> i64 {
+            Store::open_read_only(path).unwrap().query_row("SELECT count(*) FROM h1", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(h1(&path), 0);
+        st.flush().unwrap();
+        assert_eq!(count(&path), 7);
+        st.rollup(t0 + 3601, 90).unwrap();
+        assert_eq!(h1(&path), 1);
+    }
+
+    #[test]
     fn restart_in_the_same_minute_merges() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("monipi.db");
         let t = 1_800_001_234 - 1_800_001_234 % 60;
         {
-            let mut st = Store::open(&path).unwrap();
+            let mut st = Store::open(&path, 1).unwrap();
             st.add(t, &[s("x", 10.0)]).unwrap();
             st.flush().unwrap();
         }
-        let mut st = Store::open(&path).unwrap();
+        let mut st = Store::open(&path, 1).unwrap();
         st.add(t + 30, &[s("x", 20.0), s("y", f64::NAN)]).unwrap();
         st.flush().unwrap();
         st.set_meta("btime", "42").unwrap();

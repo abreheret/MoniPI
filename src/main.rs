@@ -110,7 +110,7 @@ fn run(cfg: &Config) -> Result<()> {
         libc::signal(libc::SIGTERM, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
         libc::signal(libc::SIGINT, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
-    let mut store = Store::open(&cfg.db_path)?;
+    let mut store = Store::open(&cfg.db_path, cfg.write_every_minutes)?;
     let start = now().as_secs() as i64;
     let mut events = vec![Event::new(start, "monipi", "monipi", format!("started (version {VERSION})"))];
     let btime = std::fs::read_to_string("/proc/stat").ok().and_then(|t| sys::parse_stat(&t).btime);

@@ -10,7 +10,8 @@ never hold a secret, since it may become public.
 - `src/sys.rs`, `src/cgroup.rs`: parsers of `/proc`, `/sys` and cgroup v2 files (pure functions, tested on macOS).
 - `src/docker.rs`: GET-only Docker client over the Unix socket. `src/systemd.rs`: `systemctl show` parser.
 - `src/store.rs`: SQLite. Tables `m1` (one-minute mean/lo/hi, kept `keep_minutes_days`) and `h1` (hourly, kept
-  forever), keyed by `(ts, series)` so that each minute appends: do not change the key order (SD card writes).
+  forever), keyed by `(ts, series)` so that minutes append, and written `write_every_minutes` (5) at a time: do
+  not change the key order or write every minute (measured: 32 KiB/min of SD writes when writing each minute).
 - `src/status.rs`: terminal output of `status` and `check`.
 
 ## Rules
