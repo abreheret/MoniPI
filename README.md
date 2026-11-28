@@ -11,6 +11,27 @@ from the page (phase 3) and application metrics such as Plex sessions or torrent
 
 ## The web page
 
+![Overview: tiles, alerts, disks, services, events](docs/screenshots/overview.png)
+
+<table>
+<tr>
+<td><img src="docs/screenshots/system.png" alt="System page: CPU with its min-max band, per core, load, I/O wait, memory, swap"></td>
+<td><img src="docs/screenshots/services.png" alt="Services page: average CPU and memory per service, table with time up and a CPU sparkline"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/service-qbittorrent.png" alt="One service: up or not, CPU, memory, disk I/O, events"></td>
+<td><img src="docs/screenshots/disks.png" alt="Disks page: space used, reads and writes, busy time"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/network.png" alt="Network page: throughput and volume per interface and for the VPN tunnel"></td>
+<td><img src="docs/screenshots/overview-light.png" alt="Overview in the light theme"></td>
+</tr>
+</table>
+
+*Screenshots taken with half an hour of history (the left of each chart is still empty); the light theme follows
+the system, or `?theme=light` in the address.*
+
+
 `http://<pi>:8090/`, open to the local network, read only, no login. Pages:
 
 - **Overview**: CPU, memory, temperature, network and uptime tiles, alerts (a service down, a disk gone,
@@ -23,7 +44,7 @@ from the page (phase 3) and application metrics such as Plex sessions or torrent
 - **Services**: average and peak CPU and memory per service on the period, time up, a page per service.
 - **Events**: every event of the period, filtered by type.
 
-The period (1 h to all the history) applies to every chart. Up to 6 hours, charts show the 10 s samples and
+The period (1 h to all the history) applies to every chart; `?range=<seconds>` in the address sets it. Up to 6 hours, charts show the 10 s samples and
 follow each new one; longer periods read the one-minute, hourly or daily points. Every chart has a table of
 its values. Light and dark themes follow the system. Charts use [Apache ECharts](https://echarts.apache.org),
 bundled in the binary (`web/vendor`).

@@ -12,6 +12,27 @@ applications, comme les lectures Plex ou les débits des torrents (phase 4).
 
 ## La page web
 
+![Vue d'ensemble : tuiles, alertes, disques, services, événements](docs/screenshots/overview.png)
+
+<table>
+<tr>
+<td><img src="docs/screenshots/system.png" alt="Page Système : processeur avec sa bande mini-maxi, par cœur, charge, attente disque, mémoire, swap"></td>
+<td><img src="docs/screenshots/services.png" alt="Page Services : CPU et mémoire moyens par service, tableau avec temps en marche et mini-courbe"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/service-qbittorrent.png" alt="Un service : en marche ou non, CPU, mémoire, disque, événements"></td>
+<td><img src="docs/screenshots/disks.png" alt="Page Disques : place utilisée, lectures et écritures, temps occupé"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/network.png" alt="Page Réseau : débit et volume par interface et pour le tunnel VPN"></td>
+<td><img src="docs/screenshots/overview-light.png" alt="Vue d'ensemble en thème clair"></td>
+</tr>
+</table>
+
+*Captures faites avec une demi-heure d'historique (la gauche des graphiques est encore vide) ; le thème clair suit
+le système, ou `?theme=light` dans l'adresse.*
+
+
 `http://<pi>:8090/`, ouverte sur le réseau local, en lecture seule, sans mot de passe. Les pages :
 
 - **Vue d'ensemble** : processeur, mémoire, température, réseau, durée depuis le démarrage, alertes (service
@@ -26,7 +47,8 @@ applications, comme les lectures Plex ou les débits des torrents (phase 4).
   par service.
 - **Événements** : tous les événements de la période, filtrables par type.
 
-La période choisie (de 1 h à tout l'historique) s'applique à tous les graphiques. Jusqu'à 6 heures, ils montrent
+La période choisie (de 1 h à tout l'historique) s'applique à tous les graphiques ; `?range=<secondes>` dans
+l'adresse la fixe. Jusqu'à 6 heures, ils montrent
 les mesures toutes les 10 s et suivent chaque nouvelle mesure ; au-delà, ils lisent les points à la minute, à
 l'heure ou au jour. Chaque graphique a un tableau de ses valeurs. Les thèmes clair et sombre suivent le système.
 Les graphiques utilisent [Apache ECharts](https://echarts.apache.org), intégré au binaire (`web/vendor`).

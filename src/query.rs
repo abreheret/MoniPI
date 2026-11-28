@@ -104,11 +104,12 @@ pub fn series(conn: &Connection, live: &Live, keys: &[String], from: i64, to: i6
             Src::Ring => live.rows(keys, cursor, end, |k, t, v| add(k, t, v, v, v, 1.0)),
             _ if ids.is_empty() => {}
             _ => {
-                let (table, w) = match src {
-                    Src::D1 => ("d1", 86400.0 / interval),
-                    Src::H1 => ("h1", 3600.0 / interval),
-                    _ => ("m1", 60.0 / interval),
+                let (table, res) = match src {
+                    Src::D1 => ("d1", 86400),
+                    Src::H1 => ("h1", 3600),
+                    _ => ("m1", 60),
                 };
+                let w = res as f64 / interval;
                 let marks = vec!["?"; ids.len()].join(",");
                 let sql = format!(
                     "SELECT t.ts, s.key, t.mean, t.lo, t.hi FROM {table} t JOIN series s ON s.id = t.series
@@ -121,7 +122,14 @@ pub fn series(conn: &Connection, live: &Live, keys: &[String], from: i64, to: i6
                 let mut rows = st.query(params_from_iter(args))?;
                 while let Some(r) = rows.next()? {
                     let key: String = r.get(1)?;
-                    add(&key, r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?, w);
+                    let (ts, mean, lo, hi): (i64, f64, f64, f64) = (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                    // A point covers `res` seconds: when buckets are finer (the hour before a restart, read
+                    // from one-minute points, in 30 s buckets), it fills each of them, so lines do not break.
+                    let mut t = ts;
+                    while t < ts + res && t < end {
+                        add(&key, t, mean, lo, hi, w * step.min(res) as f64 / res as f64);
+                        t += step.min(res);
+                    }
                 }
             }
         }
@@ -178,16 +186,18 @@ pub fn events(conn: &Connection, from: i64, to: i64, subjects: &[String], limit:
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-/// Oldest time with data in the database.
+/// Oldest time with data in the database. Hourly and daily points start at the top of their hour or day:
+/// the finer table is preferred when it covers the same period.
 pub fn first_ts(conn: &Connection) -> Result<Option<i64>> {
-    let mut first: Option<i64> = None;
-    for table in ["d1", "h1", "m1"] {
-        let t: Option<i64> = conn.query_row(&format!("SELECT min(ts) FROM {table}"), [], |r| r.get(0))?;
-        first = match (first, t) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-    }
+    let min = |table: &str| -> Result<Option<i64>> {
+        Ok(conn.query_row(&format!("SELECT min(ts) FROM {table}"), [], |r| r.get(0))?)
+    };
+    let (d, h, m) = (min("d1")?, min("h1")?, min("m1")?);
+    let first = match (d, h, m) {
+        (d, h, Some(m)) if h.is_none_or(|h| m < h + 3600) && d.is_none_or(|d| m < d + 86400) => Some(m),
+        (d, Some(h), _) if d.is_none_or(|d| h < d + 86400) => Some(h),
+        (d, h, m) => d.or(h).or(m),
+    };
     Ok(first)
 }
 
@@ -236,6 +246,11 @@ mod tests {
         assert_eq!(out.series[0].mean, vec![Some(29.5), Some(89.5)]);
         assert_eq!(out.series[0].lo, vec![Some(0.0), Some(60.0)]);
         assert_eq!(out.series[0].hi, vec![Some(59.0), Some(119.0)]);
+
+        // 30 s buckets but nothing in memory (MoniPI just restarted): one-minute points fill both halves.
+        let empty = Live::new(6);
+        let out = series(&conn, &empty, &keys, t0, t0 + 300, 30, 10).unwrap();
+        assert_eq!(out.series[0].mean, vec![Some(0.0), Some(0.0), Some(1.0), Some(1.0), Some(2.0), Some(2.0), Some(3.0), Some(3.0), Some(4.0), Some(4.0)]);
 
         // Raw 10 s buckets from memory.
         let out = series(&conn, &live, &keys, t0 + 7140, t0 + 7200, 10, 10).unwrap();

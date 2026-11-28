@@ -23,7 +23,10 @@
     hooks: [], // functions(sample) of the current page
     renderId: 0,
   };
-  try { const r = Number(localStorage.getItem('monipi.range')); if (RANGES.some((x) => x.s === r)) S.range = r; } catch (_) { /* private mode */ }
+  // Address parameters (for links and screenshots): ?range=<seconds> and ?theme=light|dark.
+  const URLP = new URLSearchParams(location.search);
+  if (['light', 'dark'].includes(URLP.get('theme'))) document.documentElement.dataset.theme = URLP.get('theme');
+  try { const v = URLP.get('range') ?? localStorage.getItem('monipi.range'); const r = Number(v); if (v !== null && v !== '' && RANGES.some((x) => x.s === r)) S.range = r; } catch (_) { /* private mode */ }
 
   // ---------------------------------------------------------------- small helpers
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -211,7 +214,10 @@
         axisLabel: { ...lab, hideOverlap: true }, splitLine: { show: false },
       },
       yAxis: {
+        // A capacity as maximum (memory, a disk) gets 4 equal steps, so that its label never collides with
+        // a rounded one just below.
         type: 'value', min: yMin, max: yMax, splitNumber: 4,
+        interval: unit === 'bool' ? 1 : yMax && (unit === 'bytes' || unit === 'rate') ? (yMax - (yMin || 0)) / 4 : undefined,
         axisLabel: { ...lab, formatter: (v) => (unit === 'bool' ? (v >= 1 ? 'oui' : v <= 0 ? 'non' : '') : fmt(unit, v)) },
         splitLine: { lineStyle: { color: t.grid, width: 1 } },
       },
@@ -228,7 +234,7 @@
     const nowEl = h('span', { class: 'now' });
     const stateEl = h('div', { class: 'state' }, 'Chargement…');
     const values = h('details', { class: 'values' }, h('summary', null, 'Valeurs'));
-    const card = h('section', { class: 'card loading' },
+    const card = h('section', { class: 'card loading' + (opts.full ? ' full' : '') },
       h('div', { class: 'card-head' }, h('h3', null, title), nowEl),
       opts.sub ? h('div', { class: 'sub' }, opts.sub) : null,
       chartEl, stateEl, values);
@@ -558,7 +564,7 @@
     main.append(h('h2', null, 'Température et alimentation'), h('div', { class: 'grid wide' },
       timeCard('Température', [{ key: 'sys.temp', label: 'Température' }], { yMin: 30, sub: 'La Pi 4 ralentit vers 80-85 °C' }),
       timeCard('Fréquence du processeur', [{ key: 'sys.freq', label: 'Fréquence' }], { sub: 'Elle baisse quand la Pi chauffe ou manque de courant' }),
-      timeCard('Sous-tension', [{ key: 'sys.undervolt', label: 'Sous-tension' }], { step: true, yMax: 1, band: false, size: 'short', sub: 'oui = alimentation insuffisante' })));
+      timeCard('Sous-tension', [{ key: 'sys.undervolt', label: 'Sous-tension' }], { step: true, yMax: 1, band: false, size: 'short', full: true, sub: 'oui = alimentation insuffisante' })));
     main.append(h('h2', null, "Sur l'année"), h('div', { class: 'grid wide' },
       calendarCard('Processeur, moyenne par jour', '12 derniers mois, plus foncé = plus occupé', 'sys.cpu', 'mean', 'pct'),
       calendarCard('Température, maximum par jour', '12 derniers mois, plus foncé = plus chaud', 'sys.temp', 'max', 'temp')));
@@ -597,7 +603,7 @@
         timeCard('Espace utilisé', [{ key: `${k}.used`, label: 'Utilisé' }], { yMax: total || undefined, band: false, sub: total ? `sur ${fmt('bytes', total)}` : '' }),
         timeCard('Lectures et écritures', [{ key: `${k}.read`, label: 'Lecture' }, { key: `${k}.write`, label: 'Écriture' }]),
         timeCard('Temps occupé', [{ key: `${k}.busy`, label: 'Occupé' }], { yMax: 100, sub: 'Part du temps avec des lectures ou écritures en cours' }),
-        timeCard('Monté', [{ key: `${k}.mounted`, label: 'Monté' }], { step: true, yMax: 1, band: false, size: 'short' })));
+        timeCard('Monté', [{ key: `${k}.mounted`, label: 'Monté' }], { step: true, yMax: 1, band: false, size: 'short', full: true })));
       diskProjection(d, proj);
     }
   }
@@ -692,7 +698,7 @@
       h('div', { class: 'head-line' }, h('h1', null, s.label), st,
         h('span', { class: 'facts' }, [s.unit, ...(s.containers.length ? [`conteneurs : ${s.containers.join(', ')}`] : [])].join(' · '))));
     const cards = [
-      timeCard('En marche', [{ key: k('up'), label: 'En marche' }], { step: true, yMax: 1, band: false, size: 'short' }),
+      timeCard('En marche', [{ key: k('up'), label: 'En marche' }], { step: true, yMax: 1, band: false, size: 'short', full: true }),
       timeCard('Processeur', [{ key: k('cpu'), label: 'Processeur' }], { sub: "En % d'un cœur (100 % = un cœur entier)" }),
       timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire de travail, sans le cache de fichiers' }),
       timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { sub: 'Lectures et écritures faites par le service lui-même' }),

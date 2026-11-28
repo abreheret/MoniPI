@@ -105,6 +105,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 8px 24px 40px; outline: none;
 /* Cards */
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); }
+.grid .card.full { grid-column: 1 / -1; }
 .card {
   background: var(--surface); border-radius: 12px; box-shadow: 0 0 0 1px var(--ring);
   padding: 16px; min-width: 0;
