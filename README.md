@@ -72,7 +72,7 @@ launcher, its programs live in the containers' cgroups. The exact metric keys an
 ## Starting and stopping services
 
 Reading the page needs no login. Starting, stopping and restarting a service does, and only for services marked
-`control = true` in the configuration. Set the password on the Pi (asked twice, hidden; at least 10 characters):
+`control = true` in the configuration. Set the password on the Pi (asked twice, hidden; at least 6 characters):
 
 ```bash
 sudo monipi --config /etc/monipi/config.toml set-password

@@ -77,7 +77,7 @@ de leurs unités est en tête de [`src/collector.rs`](src/collector.rs).
 
 Consulter la page ne demande rien. Démarrer, arrêter ou redémarrer un service demande le mot de passe, et
 seulement pour les services marqués `control = true` dans la configuration. Choisis le mot de passe sur la Pi
-(demandé deux fois, masqué ; 10 caractères au moins) :
+(demandé deux fois, masqué ; 6 caractères au moins) :
 
 ```bash
 sudo monipi --config /etc/monipi/config.toml set-password

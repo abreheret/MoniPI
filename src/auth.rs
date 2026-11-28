@@ -155,8 +155,8 @@ pub fn set_password(secrets: &Path) -> Result<()> {
         }
     }
     let n = a.chars().count();
-    if n < 10 {
-        return Err(format!("password too short: {n} characters, 10 minimum").into());
+    if n < 6 {
+        return Err(format!("password too short: {n} characters, 6 minimum").into());
     }
     let hash = hash_password(&a)?;
     // Keep the other lines of the file, replace ours.
