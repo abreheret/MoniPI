@@ -1,0 +1,26 @@
+// Example polkit rule for MoniPI: the monipi user may start, stop and restart these units, and nothing else.
+// Copy it to /etc/polkit-1/rules.d/50-monipi.rules (root, 644) and list the units of your `control = true`
+// services. Enabling or disabling a unit at boot stays out of reach: only start, stop and restart.
+// Left out on purpose: ssh, docker, the fan control (overheating), MoniPI itself.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "monipi") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var units = [
+        "plex.service",
+        "qbittorrent.service",
+        "music-server.service",
+        "photopi.service",
+        "watch-downloads.service",
+        "jukepi-torrent-albums.service",
+        "jukepi-torrent-albums.path",
+        "jukepi-torrent-albums.timer",
+        "pi-backup.service",
+        "pi-backup.timer"
+    ];
+    var verbs = ["start", "stop", "restart"];
+    if (units.indexOf(action.lookup("unit")) >= 0 && verbs.indexOf(action.lookup("verb")) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

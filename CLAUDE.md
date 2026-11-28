@@ -50,8 +50,10 @@ ssh pi /usr/local/bin/monipi --config /etc/monipi/config.toml check
 ssh pi /usr/local/bin/monipi --config /etc/monipi/config.toml status
 ```
 
-After a change of `deploy/monipi.service` or the Pi's `config.toml`, copy them into PiConfig too
-(`pi/etc/systemd/system/monipi.service`, `pi/etc/monipi/config.toml`).
+After a change of `deploy/monipi.service`, `deploy/50-monipi.rules` (public example of the Pi's polkit rule) or
+the Pi's `config.toml`, copy them into PiConfig too
+(`pi/etc/systemd/system/monipi.service`, `pi/etc/polkit-1/rules.d/50-monipi.rules`,
+`pi/etc/monipi/config.toml`).
 
 ## Roadmap
 

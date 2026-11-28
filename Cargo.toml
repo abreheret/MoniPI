@@ -3,6 +3,7 @@ name = "monipi"
 version = "0.8.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/abreheret/MoniPI"
 description = "Lightweight monitor for a Raspberry Pi home server: system and per-service statistics with a long history"
 
 [dependencies]

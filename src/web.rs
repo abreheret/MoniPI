@@ -257,7 +257,7 @@ struct ActionQ {
 }
 
 /// Starts, stops or restarts a service's unit through systemd, as the monipi user: the polkit rule
-/// (PiConfig) allows only a fixed list of units, on top of the `control` check here.
+/// (example: deploy/50-monipi.rules) allows only a fixed list of units, on top of the `control` check here.
 async fn action(State(app): State<App>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(q): Json<ActionQ>) -> Response {
     // A cross-site form cannot set this header (it would need a CORS preflight, which is refused).
     if headers.get("x-monipi").and_then(|v| v.to_str().ok()) != Some("1") {

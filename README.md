@@ -2,12 +2,13 @@
 
 Lightweight monitor for a Raspberry Pi home server: system and per-service statistics (CPU, memory, disk and
 network I/O, states), stored with a long history in SQLite, shown on a web page with live charts. Written in
-Rust, it uses about 6 MB of RAM.
+Rust, it uses about 6 MB of RAM. On my Pi it watches Plex, qBittorrent behind a VPN, and two of my own
+projects, [JukePI](https://github.com/abreheret/JukePI) and [PhotoPI](https://github.com/abreheret/PhotoPI) (see [Related projects](#related-projects)).
 
 [Version française](README.fr.md)
 
-**Status**: the collector (phase 1), the web page (phase 2) and starting or stopping services from it (phase 3)
-work. Application metrics such as Plex sessions or torrent speeds (phase 4) come next.
+**Status**: in daily use on my Pi: the collector, the web page, starting and stopping services from it, and
+application metrics (Plex sessions, torrent speeds, the VPN tunnel, the age of the last backup).
 
 ## The web page
 
@@ -78,7 +79,7 @@ buttons; stopping and restarting ask for a confirmation, every action is recorde
 
 Three locks: the session cookie (HttpOnly, SameSite=Strict, 30 days, sessions forgotten at restart; 5 wrong
 passwords lock the login for a minute), the `control` list of the configuration, and a polkit rule that lets
-the `monipi` user start, stop and restart only the listed units (example in PiConfig). Enabling or disabling a
+the `monipi` user start, stop and restart only the listed units (example to copy into `/etc/polkit-1/rules.d/`: [`deploy/50-monipi.rules`](deploy/50-monipi.rules)). Enabling or disabling a
 unit at boot is not possible from the page. The page is plain HTTP: on the local network the password travels
 unencrypted, as with most home appliances.
 
@@ -137,7 +138,19 @@ monipi run       # what the service runs: measures and serves the web page
 
 MoniPI runs as its own system user, without root, in a systemd sandbox (read-only system, no access to
 `/home`). The group `docker` is powerful (it can start containers as root); MoniPI only sends fixed `GET`
-requests on the socket. It holds no secret.
+requests on the socket. Its secrets (the password hash, and the Plex token when Plex sessions are read) come
+from `/etc/monipi/secrets.env`, readable by root only and passed by systemd; this repository holds none.
+
+## Related projects
+
+Two of the services in the screenshots and in `config.example.toml` are my own projects, public too:
+
+- [JukePI](https://github.com/abreheret/JukePI): self-hosted music server, with an Android remote that drives a Denon HEOS
+  amplifier or plays offline on the phone. Watched here as `jukepi` (its unit and the response time of its API)
+  and `import-albums` (its import of the albums downloaded by qBittorrent).
+- [PhotoPI](https://github.com/abreheret/PhotoPI): photo and video backup server compatible with the Immich mobile app, with
+  [its Android app](https://github.com/abreheret/immich) (a fork of Immich's). Watched here as `photopi` (its unit and the
+  response time of its API).
 
 ## License
 
