@@ -46,6 +46,18 @@ pub struct Config {
     /// Files whose age matters (a backup's marker): `file.<name>.age`, in hours.
     #[serde(default, rename = "file")]
     pub files: Vec<WatchedFile>,
+    /// Numbers that a program writes to a file (the fan's decision): `app.<service>.<metric>`.
+    #[serde(default, rename = "value")]
+    pub values: Vec<ValueFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValueFile {
+    /// Usually a service name: the value shows on its page.
+    pub service: String,
+    pub metric: String,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -167,6 +179,10 @@ impl Config {
         check_names("service", self.services.iter().map(|s| s.name.as_str()))?;
         check_names("probe", self.probes.iter().map(|p| p.name.as_str()))?;
         check_names("file", self.files.iter().map(|f| f.name.as_str()))?;
+        for v in &self.values {
+            check_names("value service", std::iter::once(v.service.as_str()))?;
+            check_names("value metric", std::iter::once(v.metric.as_str()))?;
+        }
         Ok(())
     }
 }

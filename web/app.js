@@ -72,7 +72,7 @@
     if (last === 'age') return 'hours';
     if (last === 'temp') return 'temp';
     if (last === 'freq') return 'mhz';
-    if (['up', 'mounted', 'undervolt', 'tunnel'].includes(last)) return 'bool';
+    if (['up', 'mounted', 'undervolt', 'tunnel', 'on'].includes(last)) return 'bool';
     if (last.startsWith('cpu') || last === 'iowait' || last === 'busy') return 'pct';
     return 'num';
   }
@@ -117,7 +117,7 @@
       swap: 'Swap', temp: 'Température', freq: 'Fréquence', undervolt: 'Sous-tension', rx: 'Reçu', tx: 'Envoyé',
       used: 'Utilisé', free: 'Libre', read: 'Lecture', write: 'Écriture', busy: 'Occupé', up: 'En marche', mounted: 'Monté',
       dl: 'Téléchargement', ul: 'Envoi', ms: 'Temps de réponse', age: 'Âge',
-      streams: 'Lectures', transcodes: 'Transcodages', tunnel: 'Tunnel VPN',
+      streams: 'Lectures', transcodes: 'Transcodages', tunnel: 'Tunnel VPN', on: 'En marche (décision)',
     };
     if (p[0] === 'sys' && /^cpu\d+$/.test(last)) return 'Cœur ' + (Number(last.slice(3)) + 1);
     return L[last] || key;
@@ -600,6 +600,7 @@
         const n = x[`app.${c.s.name}.streams`];
         if (n != null) extra.push(n ? `${nf(0).format(n)} lecture(s)${x[`app.${c.s.name}.transcodes`] ? `, dont ${nf(0).format(x[`app.${c.s.name}.transcodes`])} transcodée(s)` : ''}` : 'aucune lecture');
         if (x[`svc.${c.s.name}.tunnel`] != null && S.now.info?.['vpn.place']) extra.push(`sortie : ${S.now.info['vpn.place'].split(',')[0]} (${S.now.info['vpn.ip']})`);
+        if (x[`app.${c.s.name}.on`] != null) extra.push(x[`app.${c.s.name}.on`] >= 0.5 ? 'tourne' : "à l'arrêt");
         if (x[`file.${c.s.name}.age`] != null) extra.push(`dernière réussite il y a ${fmt('hours', x[`file.${c.s.name}.age`])}`);
         c.extra.textContent = extra.join(' · ');
       }
@@ -809,8 +810,10 @@
       const units = [...new Set(ks.map(unitOf))];
       for (const u of units) {
         const group = ks.filter((x) => unitOf(x) === u);
+        const yesNo = u === 'bool';
         cards.push(timeCard(units.length > 1 ? `${title} (${group.map((x) => label(x).toLowerCase()).join(', ')})` : title,
-          group.map((x) => ({ key: x, label: label(x) })), { sub, yMin: 0 }));
+          group.map((x) => ({ key: x, label: label(x) })),
+          yesNo ? { sub, step: true, yMax: 1, band: false, size: 'short', full: true } : { sub, yMin: 0 }));
       }
     };
     if (S.now.values[k('tunnel')] != null) {

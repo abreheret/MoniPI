@@ -142,3 +142,10 @@ url = "127.0.0.1:2283/api/server/ping"
 [[file]]
 name = "backup"
 path = "/mnt/music/backups/piamo/LAST_OK"
+
+# A number written to a file by a program: app.<service>.<metric>. fan-control.sh writes its decision
+# (1 = fan on, 0 = off) to /run/fan-control/on.
+[[value]]
+service = "fan"
+metric = "on"
+path = "/run/fan-control/on"

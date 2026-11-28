@@ -8,6 +8,7 @@
 //! | `file.<name>.age` | hours since the file was last modified (a backup's marker file) |
 //! | `app.plex.streams`, `.transcodes` | Plex sessions playing now, and how many of them are transcoded |
 //! | `app.plex.tx` | bytes/s Plex says it streams to its players |
+//! | `app.<service>.<metric>` | a number a program writes to a file (`[[value]]`, e.g. the fan's decision) |
 //!
 //! Events: Plex sessions starting and ending (title, user, player, transcoded or not); VPN connections, restarts
 //! and changes of public address, read from the VPN container's log. Text facts (the VPN's public address and
@@ -272,6 +273,11 @@ impl Apps {
             out.push((format!("probe.{name}.up"), *up));
             if let Some(ms) = ms {
                 out.push((format!("probe.{name}.ms"), *ms));
+            }
+        }
+        for v in &cfg.values {
+            if let Some(x) = std::fs::read_to_string(&v.path).ok().and_then(|t| t.trim().parse::<f64>().ok()) {
+                out.push((format!("app.{}.{}", v.service, v.metric), x));
             }
         }
         for f in &cfg.files {

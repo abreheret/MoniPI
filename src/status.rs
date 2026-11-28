@@ -49,7 +49,7 @@ pub fn fmt_value(key: &str, v: f64) -> String {
         "age" => format!("{v:.1} h"),
         "temp" => format!("{v:.1} °C"),
         "freq" => format!("{v:.0} MHz"),
-        "up" | "mounted" | "undervolt" | "tunnel" => (if v >= 0.5 { "yes" } else { "no" }).to_string(),
+        "up" | "mounted" | "undervolt" | "tunnel" | "on" => (if v >= 0.5 { "yes" } else { "no" }).to_string(),
         "load1" => format!("{v:.2}"),
         _ if last.starts_with("cpu") || last == "iowait" || last == "busy" => format!("{v:.1} %"),
         _ => format!("{v}"),
