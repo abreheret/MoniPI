@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
-use crate::{cgroup, docker, sys, systemd};
+use crate::{apps, cgroup, docker, sys, systemd};
 
 pub type Samples = Vec<(String, f64)>;
 
@@ -65,6 +65,7 @@ pub struct Collector<'a> {
     containers: Option<Vec<docker::Container>>,
     containers_at: Option<Instant>,
     undervolt: Option<PathBuf>,
+    apps: apps::Apps,
     docker_failing: bool,
     systemd_failing: bool,
 }
@@ -100,6 +101,7 @@ impl<'a> Collector<'a> {
             containers: None,
             containers_at: None,
             undervolt: sys::find_hwmon("rpi_volt").map(|p| p.join("in0_lcrit_alarm")),
+            apps: apps::Apps::default(),
             docker_failing: false,
             systemd_failing: false,
         }
@@ -117,6 +119,7 @@ impl<'a> Collector<'a> {
         self.network(&mut out, dt);
         self.disks(ts, &mut out, &mut events, dt);
         self.services(ts, &mut out, &mut events, dt);
+        self.apps.sample(self.cfg, &mut out);
         (out, events)
     }
 

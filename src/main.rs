@@ -1,5 +1,6 @@
 //! MoniPI: system and per-service statistics of a Raspberry Pi home server, with a long history.
 
+mod apps;
 mod auth;
 mod cgroup;
 mod collector;

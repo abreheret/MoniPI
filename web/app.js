@@ -66,7 +66,9 @@
   function unitOf(key) {
     const last = key.split('.').pop();
     if (['mem', 'cache', 'swap', 'used', 'free'].includes(last)) return 'bytes';
-    if (['rx', 'tx', 'read', 'write'].includes(last)) return 'rate';
+    if (['rx', 'tx', 'read', 'write', 'dl', 'ul'].includes(last)) return 'rate';
+    if (last === 'ms') return 'ms';
+    if (last === 'age') return 'hours';
     if (last === 'temp') return 'temp';
     if (last === 'freq') return 'mhz';
     if (['up', 'mounted', 'undervolt'].includes(last)) return 'bool';
@@ -83,6 +85,8 @@
       case 'mhz': return nf(0).format(v) + ' MHz';
       case 'bool': return v >= 0.5 ? 'oui' : 'non';
       case 'volume': return bytes(v);
+      case 'ms': return nf(0).format(v) + ' ms';
+      case 'hours': return v < 48 ? nf(1).format(v) + ' h' : nf(0).format(v / 24) + ' j';
       default: return nf(2).format(v);
     }
   }
@@ -110,6 +114,7 @@
       cpu: 'Processeur', iowait: 'Attente disque', load1: 'Charge (1 min)', mem: 'Mémoire', cache: 'Cache',
       swap: 'Swap', temp: 'Température', freq: 'Fréquence', undervolt: 'Sous-tension', rx: 'Reçu', tx: 'Envoyé',
       used: 'Utilisé', free: 'Libre', read: 'Lecture', write: 'Écriture', busy: 'Occupé', up: 'En marche', mounted: 'Monté',
+      dl: 'Téléchargement', ul: 'Envoi', ms: 'Temps de réponse', age: 'Âge',
     };
     if (p[0] === 'sys' && /^cpu\d+$/.test(last)) return 'Cœur ' + (Number(last.slice(3)) + 1);
     return L[last] || key;
@@ -498,6 +503,12 @@
     for (const s of S.meta.services) {
       if (!s.on_demand && v[`svc.${s.name}.up`] === 0) out.push(['critical', `${s.label} : arrêté`]);
     }
+    for (const [k, val] of Object.entries(v)) {
+      let m = /^probe\.(.+)\.up$/.exec(k);
+      if (m && val === 0) out.push(['critical', `${svcOf(m[1])?.label || m[1]} ne répond pas`]);
+      m = /^file\.(.+)\.age$/.exec(k);
+      if (m && val > 30) out.push(['warning', `${svcOf(m[1])?.label || m[1]} : dernière réussite il y a ${fmt('hours', val)}`]);
+    }
     if (v['sys.temp'] >= 80) out.push(['serious', `Température : ${fmt('temp', v['sys.temp'])}, la Pi ralentit vers 80-85 °C`]);
     else if (v['sys.temp'] >= 75) out.push(['warning', `Température élevée : ${fmt('temp', v['sys.temp'])}`]);
     return out;
@@ -531,12 +542,12 @@
     main.append(h('h2', null, 'Derniers événements'), evBox);
 
     const svcCards = m.services.map((s) => {
-      const st = h('span'); const cpu = h('b'); const mem = h('b'); const spark = h('div', { class: 'spark' });
+      const st = h('span'); const cpu = h('b'); const mem = h('b'); const spark = h('div', { class: 'spark' }); const extra = h('div', { class: 'sub' });
       const card = h('a', { class: 'card svc', href: `#/service/${encodeURIComponent(s.name)}` },
         h('div', { class: 'row' }, h('span', { class: 'name' }, s.label), st),
-        h('div', { class: 'figures' }, h('span', null, 'CPU ', cpu), h('span', null, 'RAM ', mem)), spark);
+        h('div', { class: 'figures' }, h('span', null, 'CPU ', cpu), h('span', null, 'RAM ', mem)), extra, spark);
       svcBox.append(card);
-      return { s, st, cpu, mem, spark };
+      return { s, st, cpu, mem, spark, extra };
     });
     const diskCards = m.disks.map((d) => {
       const st = h('span'); const bar = h('div', { class: 'meter' }, h('span')); const txt = h('div', { class: 'sub' });
@@ -567,6 +578,11 @@
         c.st.replaceChildren(svcStatus(c.s, x[`svc.${c.s.name}.up`]));
         c.cpu.textContent = fmt('pct', x[`svc.${c.s.name}.cpu`]);
         c.mem.textContent = fmt('bytes', x[`svc.${c.s.name}.mem`]);
+        const extra = [];
+        if (x[`probe.${c.s.name}.ms`] != null) extra.push(`répond en ${fmt('ms', x[`probe.${c.s.name}.ms`])}`);
+        if (x[`app.${c.s.name}.dl`] != null) extra.push(`↓ ${fmt('rate', x[`app.${c.s.name}.dl`])} ↑ ${fmt('rate', x[`app.${c.s.name}.ul`])}`);
+        if (x[`file.${c.s.name}.age`] != null) extra.push(`dernière réussite il y a ${fmt('hours', x[`file.${c.s.name}.age`])}`);
+        c.extra.textContent = extra.join(' · ');
       }
       for (const c of diskCards) {
         const k = `disk.${c.d.name}`;
@@ -704,6 +720,10 @@
         timeCard('Débit', [{ key: `net.${i}.rx`, label: 'Reçu' }, { key: `net.${i}.tx`, label: 'Envoyé' }]),
         volumeCard('Volume', `net.${i}.rx`, `net.${i}.tx`)));
     }
+    if (S.now.values['app.qbittorrent.dl'] != null) {
+      main.append(h('h2', null, 'Torrents'), h('div', { class: 'grid wide' },
+        timeCard('Débits de qBittorrent', [{ key: 'app.qbittorrent.dl', label: 'Téléchargement' }, { key: 'app.qbittorrent.ul', label: 'Envoi' }], { sub: 'Selon qBittorrent lui-même (charge utile, sans le surcoût du VPN)' })));
+    }
     for (const s of S.meta.services) {
       if (S.now.values[`svc.${s.name}.rx`] == null) continue;
       main.append(h('h2', null, s.label), h('div', { class: 'grid wide' },
@@ -763,6 +783,13 @@
       timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire' }], { sub: 'Mémoire de travail, sans le cache de fichiers' }),
       timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { sub: 'Lectures et écritures faites par le service lui-même' }),
     ];
+    const extra = (prefix, title, sub) => {
+      const ks = Object.keys(S.now.values).filter((x) => x.startsWith(prefix) && !x.endsWith('.up')).sort();
+      if (ks.length) cards.push(timeCard(title, ks.map((x) => ({ key: x, label: label(x) })), { sub }));
+    };
+    extra(`app.${s.name}.`, 'Ce que dit le programme', 'Lu dans son API locale');
+    extra(`probe.${s.name}.`, 'Temps de réponse', 'Vérifié une fois par minute');
+    extra(`file.${s.name}.`, 'Âge de la dernière réussite', 'Heures depuis la dernière écriture du fichier témoin');
     if (S.now.values[k('rx')] != null) cards.push(timeCard('Réseau', [{ key: k('rx'), label: 'Reçu' }, { key: k('tx'), label: 'Envoyé' }], { sub: 'Trafic de son propre réseau (tunnel VPN)' }));
     main.append(h('div', { class: 'grid wide', style: 'margin-top:16px' }, cards));
     const evBox = h('section', { class: 'card' });

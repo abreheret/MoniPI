@@ -38,6 +38,36 @@ pub struct Config {
     pub disks: Vec<Disk>,
     #[serde(default, rename = "service")]
     pub services: Vec<Service>,
+    #[serde(default)]
+    pub apps: Apps,
+    /// HTTP checks, once a minute: `probe.<name>.up` and `.ms`.
+    #[serde(default, rename = "probe")]
+    pub probes: Vec<Probe>,
+    /// Files whose age matters (a backup's marker): `file.<name>.age`, in hours.
+    #[serde(default, rename = "file")]
+    pub files: Vec<WatchedFile>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Apps {
+    /// qBittorrent WebUI ("127.0.0.1:8080"), reachable without login from the Pi.
+    pub qbittorrent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Probe {
+    pub name: String,
+    /// "host:port/path", plain HTTP.
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchedFile {
+    pub name: String,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +161,8 @@ impl Config {
         }
         check_names("disk", self.disks.iter().map(|d| d.name.as_str()))?;
         check_names("service", self.services.iter().map(|s| s.name.as_str()))?;
+        check_names("probe", self.probes.iter().map(|p| p.name.as_str()))?;
+        check_names("file", self.files.iter().map(|f| f.name.as_str()))?;
         Ok(())
     }
 }

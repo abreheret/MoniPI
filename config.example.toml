@@ -118,3 +118,22 @@ unit = "docker.service"
 name = "monipi"
 label = "MoniPI"
 unit = "monipi.service"
+
+# Application metrics (read over local HTTP).
+[apps]
+# qBittorrent WebUI: download and upload speeds. No login from the Pi (AuthSubnetWhitelist in qBittorrent).
+qbittorrent = "127.0.0.1:8080"
+
+# HTTP checks once a minute: answers or not, response time. Same name as a service: shown on its page.
+[[probe]]
+name = "jukepi"
+url = "127.0.0.1:8765/health"
+
+[[probe]]
+name = "photopi"
+url = "127.0.0.1:2283/api/server/ping"
+
+# Age of a file: the nightly backup writes LAST_OK when it succeeds.
+[[file]]
+name = "backup"
+path = "/mnt/music/backups/piamo/LAST_OK"

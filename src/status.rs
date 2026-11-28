@@ -44,7 +44,9 @@ pub fn fmt_value(key: &str, v: f64) -> String {
     let last = key.rsplit('.').next().unwrap_or(key);
     match last {
         "mem" | "cache" | "swap" | "used" | "free" => bytes(v),
-        "rx" | "tx" | "read" | "write" => format!("{}/s", bytes(v)),
+        "rx" | "tx" | "read" | "write" | "dl" | "ul" => format!("{}/s", bytes(v)),
+        "ms" => format!("{v:.0} ms"),
+        "age" => format!("{v:.1} h"),
         "temp" => format!("{v:.1} °C"),
         "freq" => format!("{v:.0} MHz"),
         "up" | "mounted" | "undervolt" => (if v >= 0.5 { "yes" } else { "no" }).to_string(),

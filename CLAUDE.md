@@ -56,6 +56,6 @@ After a change of `deploy/monipi.service` or the Pi's `config.toml`, copy them i
 2. Web page, read only, open on the LAN, port 8090 (done).
 3. Start/stop/restart from the page, behind a login (done): `src/auth.rs` (argon2 hash from MONIPI_PASSWORD_HASH,
    sessions in memory), `POST /api/action` (X-MoniPI header + cookie + `control = true` + polkit rule).
-4. Application metrics: Plex sessions (https://192.168.1.49:32400, no token needed on the LAN), qBittorrent API
+4. Application metrics (part done: `src/apps.rs`, qBittorrent speeds, probes, file age; next: Plex sessions, VPN state): Plex sessions (https://192.168.1.49:32400, no token needed on the LAN), qBittorrent API
    (no login from the Pi), VPN state, JukePI/PhotoPI health, backups, fan, USB disconnects.
 5. PiConfig integration: backup of the database and the binary, installer, docs.
