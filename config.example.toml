@@ -91,6 +91,12 @@ group = "Musique et photos"
 unit = "mnt-music.mount"
 
 [[service]]
+name = "noeilpi"
+label = "Bot Discord (NoeilPI)"
+group = "Discord"
+unit = "noeilpi.service"
+
+[[service]]
 name = "docker"
 label = "Docker"
 group = "Système"
