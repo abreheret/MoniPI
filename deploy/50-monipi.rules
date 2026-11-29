@@ -11,6 +11,7 @@ polkit.addRule(function (action, subject) {
         "qbittorrent.service",
         "music-server.service",
         "photopi.service",
+        "noeilpi.service",
         "watch-downloads.service",
         "jukepi-torrent-albums.service",
         "jukepi-torrent-albums.path",

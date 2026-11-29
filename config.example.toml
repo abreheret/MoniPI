@@ -95,6 +95,7 @@ name = "noeilpi"
 label = "Bot Discord"
 group = "Discord"
 unit = "noeilpi.service"
+control = true
 
 [[service]]
 name = "docker"
