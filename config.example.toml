@@ -170,3 +170,47 @@ path = "/mnt/music/backups/piamo/LAST_OK"
 service = "fan"
 metric = "on"
 path = "/run/fan-control/on"
+
+# The Discord bot (NoeilPI) writes its LLM statistics to /run/noeilpi, one number per file:
+# left-<model> = requests left in the model's rolling 24 h quota (one file per model it uses);
+# calls-mod, calls-chat, calls-tr = answers over the last hour; limited = quota refusals (the next model took
+# over); failed = requests left unanswered. Changing a model in the bot changes its left-<model> file name.
+[[value]]
+service = "noeilpi"
+metric = "left-gpt-oss-20b"
+path = "/run/noeilpi/left-gpt-oss-20b"
+
+[[value]]
+service = "noeilpi"
+metric = "left-gpt-oss-120b"
+path = "/run/noeilpi/left-gpt-oss-120b"
+
+[[value]]
+service = "noeilpi"
+metric = "left-qwen3-8-27b"
+path = "/run/noeilpi/left-qwen3-8-27b"
+
+[[value]]
+service = "noeilpi"
+metric = "calls-mod"
+path = "/run/noeilpi/calls-mod"
+
+[[value]]
+service = "noeilpi"
+metric = "calls-chat"
+path = "/run/noeilpi/calls-chat"
+
+[[value]]
+service = "noeilpi"
+metric = "calls-tr"
+path = "/run/noeilpi/calls-tr"
+
+[[value]]
+service = "noeilpi"
+metric = "limited"
+path = "/run/noeilpi/limited"
+
+[[value]]
+service = "noeilpi"
+metric = "failed"
+path = "/run/noeilpi/failed"

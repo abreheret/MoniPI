@@ -102,6 +102,9 @@
     if (last === 'freq') return 'mhz';
     if (['up', 'mounted', 'undervolt', 'tunnel', 'on'].includes(last)) return 'bool';
     if (last.startsWith('cpu') || last === 'iowait' || last === 'busy') return 'pct';
+    // LLM of the Discord bot (NoeilPI): left-<model> = requests left in the rolling 24 h quota, the others = per hour.
+    if (last.startsWith('left-')) return 'req';
+    if (last.startsWith('calls-') || last === 'limited' || last === 'failed') return 'perhour';
     return 'num';
   }
   function fmt(unit, v) {
@@ -116,6 +119,8 @@
       case 'volume': return bytes(v);
       case 'ms': return nf(0).format(v) + ' ms';
       case 'count': return nf(1).format(v);
+      case 'req': return nf(0).format(v) + ' req.';
+      case 'perhour': return nf(0).format(v) + ' /h';
       case 'hours': return v < 48 ? nf(1).format(v) + ' h' : nf(0).format(v / 24) + ' j';
       default: return nf(2).format(v);
     }
@@ -164,8 +169,11 @@
       used: 'Utilisé', free: 'Libre', read: 'Lecture', write: 'Écriture', busy: 'Occupé', up: 'En marche', mounted: 'Monté',
       dl: 'Téléchargement', ul: 'Envoi', ms: 'Temps de réponse', age: 'Âge',
       streams: 'Lectures', transcodes: 'Transcodages', tunnel: 'Tunnel VPN', on: 'En marche (décision)',
+      'calls-mod': 'Modération', 'calls-chat': 'Chat', 'calls-tr': 'Traduction',
+      limited: 'Quota atteint (modèle suivant)', failed: 'Sans réponse',
     };
     if (p[0] === 'sys' && /^cpu\d+$/.test(last)) return 'Cœur ' + (Number(last.slice(3)) + 1);
+    if (last.startsWith('left-')) return last.slice(5);
     return L[last] || key;
   }
   const STATE_FR = { active: 'en marche', inactive: 'arrêté', failed: 'en échec', activating: 'en démarrage', deactivating: "en cours d'arrêt", reloading: 'rechargement' };
@@ -304,6 +312,8 @@
         // a rounded one just below.
         type: 'value', min: yMin, max: yMax, splitNumber: 4,
         interval: unit === 'bool' ? 1 : yMax && (unit === 'bytes' || unit === 'rate') ? (yMax - (yMin || 0)) / 4 : undefined,
+        // Whole numbers (requests): never a step of 0.25, whose rounded labels would repeat.
+        minInterval: unit === 'req' || unit === 'perhour' ? 1 : undefined,
         axisLabel: { ...lab, formatter: (v) => (unit === 'bool' ? (v >= 1 ? 'oui' : v <= 0 ? 'non' : '') : fmt(unit, v)) },
         splitLine: { lineStyle: { color: t.grid, width: 1 } },
       },
@@ -894,6 +904,10 @@
         if (v[`file.${n}.age`] != null) rows.push([s, v[`svc.${n}.up`] >= 0.5 ? 'en cours' : `dernière réussite il y a ${fmt('hours', v[`file.${n}.age`])}`]);
         else if (s.on_demand && v[`svc.${n}.up`] >= 0.5) rows.push([s, 'en cours']);
         if (v[`app.${n}.on`] != null) rows.push([s, v[`app.${n}.on`] >= 0.5 ? 'tourne' : `à l'arrêt (${fmt('temp', v['sys.temp'])})`]);
+        // LLM: silent while all is well; says so when requests go unanswered or a quota runs low.
+        const left = Object.keys(v).filter((key) => key.startsWith(`app.${n}.left-`)).map((key) => v[key]);
+        if (v[`app.${n}.failed`] > 0) rows.push([s, status('critical', `LLM : ${fmt('perhour', v[`app.${n}.failed`])} demandes sans réponse`)]);
+        else if (left.length && Math.min(...left) < 100) rows.push([s, status('warning', `quota LLM bas : ${fmt('req', Math.min(...left))} sur un modèle`)]);
       }
       list.replaceChildren(...(rows.length ? rows.map(([s, content]) => h('a', { class: 'fact', href: svcHref(s.name) },
         h('span', { class: 'fact-name' }, swatch(svcColor(s.name)), s.label), h('span', { class: 'fact-val' }, content)))
@@ -996,6 +1010,8 @@
         const plays = x[`app.${n}.streams`];
         if (plays != null) extra.push(plays ? `${nf(0).format(plays)} lecture(s)` : 'aucune lecture');
         if (x[`app.${n}.dl`] != null) extra.push(`↓ ${fmt('rate', x[`app.${n}.dl`])}`);
+        const left = Object.keys(x).filter((key) => key.startsWith(`app.${n}.left-`)).map((key) => x[key]);
+        if (left.length) extra.push(`quota LLM ${fmt('req', left.reduce((a, b) => a + b, 0))}`);
         c.extra.textContent = extra.join(' · ');
       }
     }
@@ -1190,16 +1206,21 @@
       timeCard('Mémoire', [{ key: k('mem'), label: 'Mémoire', color: own }], { marks: mk, sub: 'Mémoire que le service occupe sans pouvoir la rendre (sans le cache de fichiers)' }),
       timeCard('Disque', [{ key: k('read'), label: 'Lecture' }, { key: k('write'), label: 'Écriture' }], { marks: mk, sub: 'Lectures et écritures faites par le service lui-même' }),
     ];
-    // One chart per unit: never two scales on one axis.
+    // One chart per unit: never two scales on one axis. Some units have their own title.
+    const UNIT_TITLE = {
+      req: ['Quota LLM restant', 'Requêtes restantes par modèle, sur 24 h glissantes (rechargées en continu)'],
+      perhour: ['Appels LLM', 'Sur la dernière heure : réponses par usage, refus pour quota, demandes sans réponse'],
+    };
     const extra = (prefix, title, sub) => {
       const ks = Object.keys(S.now.values).filter((x) => x.startsWith(prefix) && !x.endsWith('.up')).sort();
       const units = [...new Set(ks.map(unitOf))];
       for (const u of units) {
         const group = ks.filter((x) => unitOf(x) === u);
         const yesNo = u === 'bool';
-        cards.push(timeCard(units.length > 1 ? `${title} (${group.map((x) => label(x).toLowerCase()).join(', ')})` : title,
+        const [t, sb] = UNIT_TITLE[u] || [units.length > 1 ? `${title} (${group.map((x) => label(x).toLowerCase()).join(', ')})` : title, sub];
+        cards.push(timeCard(t,
           group.map((x) => ({ key: x, label: label(x) })),
-          yesNo ? { sub, step: true, yMax: 1, band: false, size: 'short', full: true, marks: mk } : { sub, yMin: 0, marks: mk }));
+          yesNo ? { sub: sb, step: true, yMax: 1, band: false, size: 'short', full: true, marks: mk } : { sub: sb, yMin: 0, marks: mk }));
       }
     };
     if (S.now.values[k('tunnel')] != null) {
