@@ -92,7 +92,7 @@ unit = "mnt-music.mount"
 
 [[service]]
 name = "noeilpi"
-label = "Bot Discord (NoeilPI)"
+label = "Bot Discord"
 group = "Discord"
 unit = "noeilpi.service"
 
